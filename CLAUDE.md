@@ -1,0 +1,107 @@
+# Air Trail backend
+
+Live aircraft tracking over Indonesia. This Go service follows an upstream stream of ADS-B tracks (ASTERIX Cat021), adds aircraft registration and type from PostgreSQL, stores flight history, and sends the tracks to clients over WebSocket. It also proxies flight plan (AFTN), waypoint and photo APIs.
+
+The frontend is a separate repo, `../../JavaScript/air-trail-frontend` (React + CesiumJS), with its own CLAUDE.md.
+
+## Stack
+
+Go 1.25, Gin, gorilla/websocket, GORM + PostgreSQL (pgx), paulmach/orb for GeoJSON, godotenv. Docker for deployment.
+
+## Commands
+
+```bash
+go run ./cmd/air-trail                     # needs .env and a reachable PostgreSQL
+go build -o build/air-trail.exe ./cmd/air-trail
+go vet ./...
+go test ./...
+go run ./cmd/import-aircraft               # fills gaps in aircrafts_data from tar1090-db; safe to repeat
+go run ./cmd/import-csv                    # loads data/aircraftDatabase.csv; replaces rows, so run import-aircraft after it
+./deploy.sh                                # docker build + run, reads .env
+```
+
+- Run everything from the repo root: `.env`, `web/` and `data/` are read relative to the working directory.
+- Tests are in `internal/hub`, `internal/stomp` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
+- `gofmt -l` lists every file because the Windows checkout uses CRLF. Git stores LF.
+
+## Layout
+
+Standard Go layout: programs in `cmd/`, everything else in `internal/`.
+
+| Path | Role |
+|---|---|
+| `cmd/air-trail/` | The server: Gin setup, CORS, static aircraft SVGs |
+| `cmd/import-aircraft/` | Adds missing aircraft, registrations and types; never replaces known values |
+| `cmd/import-csv/` | Imports the OpenSky CSV |
+| `internal/routers/` | One file per endpoint, `route.go` (registry), `websocket.go` (connection wrapper), `track_store.go` |
+| `internal/api/` | Clients for upstream HTTP APIs and their response structs |
+| `internal/database/` | Global `database.Pgsql` connection |
+| `internal/database/models/` | GORM models: `aircrafts_data`, `airports_data`, `track_points` |
+| `internal/env/` | Loads `.env` |
+| `internal/flightpath/` | Which positions to store, and where a flight starts |
+| `internal/hub/` | Generic broadcast to subscribers |
+| `internal/stomp/` | STOMP client for the upstream stream |
+| `internal/multicast/` | UDP multicast reader, only used by `cmd/udp-test` |
+| `web/static/icons/aircraft/` | SVG per ICAO type code; names must match the frontend's `src/utils/icons.ts` |
+| `data/` | Large local data files, gitignored. Do not read the CSVs whole |
+
+## Endpoints
+
+| Route | Source |
+|---|---|
+| `GET /ws/cat021-track` | WebSocket; live tracks, see Cat021 flow |
+| `GET /tracks?icao=` | Path of the latest flight from `track_points`: `[[longitude, latitude, flightLevel, unixMs], ...]` |
+| `GET /airports` | `airports_data` table |
+| `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
+| `GET /:callsign/aftn` | `BASE_URL/get-aftn/{callsign}`; 404 when there is no data |
+| `GET /jet_photos?reg=` | `JETPHOTOS_URL`; an upstream 404 gives an empty result |
+| `GET /aircraft/{type}.svg` | `web/static/icons/aircraft` |
+
+There is no authentication. Errors are returned as `{"message": "..."}`.
+
+WebSocket messages:
+- Server to client: a JSON array with all live aircraft, each a `Cat021` object or `{"icaoAddress": "...", "delete": true}`.
+- Client to server: a `BBox` (`minLat`, `minLon`, `maxLat`, `maxLon`). It is stored, but filtering by it is commented out.
+
+The JSON field names are the contract with the frontend. When `Cat021`, `Aftn`, `Airport`, `Waypoint` or the JetPhotos structs change, update the matching TypeScript interfaces in `src/services/` and `src/hooks/`.
+
+## Adding an endpoint
+
+Create `internal/routers/<name>.go`, declare a `Router{Name, Endpoint, Method, Handler}`, and append it to `ROUTERS` in that file's `init()`. `InitRouters` registers it, so `main.go` does not change. Upstream calls go in `internal/api/`, table queries in `internal/database/models/`.
+
+## Startup happens in `init()`
+
+Importing a package has side effects, in this order:
+1. `internal/env` loads `.env` from the working directory and exits if it is missing.
+2. `database` connects to PostgreSQL and exits on failure.
+3. `database/models` runs `AutoMigrate`.
+4. `routers` starts the Cat021 goroutines, which also write to `track_points`. Do not run the app with fake tracks on a real database.
+
+So a test in `api`, `database` or `routers` needs a database and a `.env` in that package's own directory. `hub`, `stomp` and `flightpath` are free of this.
+
+## Cat021 flow
+
+`followCat021` (upstream STOMP stream) → `liveTracks` → `publishCat021` (every 5 s) → `cat021Hub` → one `sendWsMessage` goroutine per client.
+
+- The stream is `<service>/websocket/tracker/websocket`, topic `/topic/cat021tracks`, where `<service>` is `BASE_URL_BDG` without `/api`. Each (re)connect first loads all tracks over REST, so REST polling is the fallback while the stream is down.
+- `liveTracks` (`internal/routers/track_store.go`) keeps the newest track per `icaoAddress`, because several sensors report the same aircraft. Tracks older than 2 minutes are dropped, and below 3,000 ft already after 20 s, because a landed aircraft goes silent (`maxAge`). The frontend uses the same limits. This uses the server clock, so keep it correct.
+- Each publish adds registration and type from `aircrafts_data` (upstream sends neither), stores path points, and sends everything to every client as one batch, encoded and compressed once (`encodeTracks`). A slow client skips to the newest batch, and a client that stops reading is dropped after 10 s. A new client first gets `latestCat021`, encoded again so the position ages are right.
+- `updateTimestamp` is always server time. `positionAgeMs` is how old the measured position was when the batch was encoded; the frontend animation depends on it.
+
+## Flight history
+
+`track_points` stores positions for flight paths and future playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 450,000 rows (75 MB) a day. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
+
+Upstream calls go through `get` in `internal/api/api.go` (30 s timeout, status check, `NotFoundError` on 404). The AFTN API answers with either an object or a list; both are handled.
+
+## Configuration
+
+Copy `.env.example` to `.env`. Keys: `APP_ENV` (Gin mode: debug, release or test), `APP_PORT`, `BASE_URL`, `BASE_URL_BDG`, `BASE_URL_NODE`, `JETPHOTOS_URL`, `POSTGRESQL_*`. The Dockerfile copies `.env` into the image, so do not push that image to a public registry.
+
+Allowed origins live in two places: CORS in `cmd/air-trail/main.go` (localhost only) and the WebSocket `CheckOrigin` in `internal/routers/websocket.go` (localhost and the production domain).
+
+## Conventions
+
+- Commits: `feat(scope): message`, `fix(scope): message`.
+- Nullable JSON and database fields are pointers.
+- Stage files by name, never `git add .`.
