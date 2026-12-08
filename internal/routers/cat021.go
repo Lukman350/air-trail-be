@@ -38,24 +38,25 @@ var latestCat021 atomic.Pointer[[]api.Cat021]
 func init() {
 	ROUTERS = append(ROUTERS, Cat021Router)
 
-	go followCat021()
+	go followTracks("Cat021", api.Cat021_Get, api.Cat021_Stream)
+	go followTracks("Cat062", api.Cat062_Get, api.Cat062_Stream)
 	go publishCat021()
 	go deleteOldPathPoints()
 }
 
-// followCat021 keeps liveTracks current from the stream. While the stream is down, this loop polls REST.
-func followCat021() {
+// followTracks keeps liveTracks current from a stream. While the stream is down, this loop polls REST.
+func followTracks(name string, get func() ([]api.Cat021, error), stream func(func(api.Cat021)) error) {
 	for {
-		if tracks, err := api.Cat021_Get(); err != nil {
-			log.Printf("Cat021 request failed: %v", err)
+		if tracks, err := get(); err != nil {
+			log.Printf("%s request failed: %v", name, err)
 		} else {
 			for _, track := range tracks {
 				liveTracks.update(track)
 			}
 		}
 
-		err := api.Cat021_Stream(liveTracks.update)
-		log.Printf("Cat021 stream ended: %v", err)
+		err := stream(liveTracks.update)
+		log.Printf("%s stream ended: %v", name, err)
 
 		time.Sleep(10 * time.Second)
 	}
@@ -96,6 +97,11 @@ func storePathPoints(tracks []api.Cat021, stored map[string]flightpath.Point) {
 		}
 
 		point := track.TrackPoint()
+
+		// No flight path for vehicles, and standing still adds nothing to one
+		if track.Vehicle || (track.OnGround && point.Speed < 2) {
+			continue
+		}
 
 		if last, ok := stored[point.IcaoAddress]; !ok || flightpath.NeedsPoint(last, point.PathPoint()) {
 			points = append(points, point)

@@ -13,6 +13,7 @@ import (
 	"github.com/paulmach/orb/geojson"
 )
 
+// Cat021 is a live track. Cat062 tracks from the ground radar get the same form.
 type Cat021 struct {
 	AsterixType     *string     `json:"asterixType"`
 	Sac             *int        `json:"sac"`
@@ -37,6 +38,8 @@ type Cat021 struct {
 	Coordinates     *[2]float64 `json:"coordinates"`
 	Latitude        float64     `json:"latitude"`
 	Longitude       float64     `json:"longitude"`
+	OnGround        bool        `json:"onGround,omitempty"`   // only known from the ground radar
+	Vehicle         bool        `json:"vehicle,omitempty"`    // an airport vehicle
 	PositionTime    time.Time   `json:"-"`                    // when upstream measured the position
 	PositionAgeMs   int64       `json:"positionAgeMs"`        // set when sending
 	PathTimeMs      int64       `json:"pathTimeMs,omitempty"` // set when this position is stored as a path point
@@ -44,7 +47,18 @@ type Cat021 struct {
 
 // Cat021_Get returns all tracks upstream knows. Several can belong to one aircraft.
 func Cat021_Get() ([]Cat021, error) {
-	body, err := get(BASE_URL_BDG + "/cat-021-track")
+	return getTracks("/cat-021-track", parseCat021)
+}
+
+// Cat021_Stream passes live tracks to onTrack. It returns when the connection ends.
+func Cat021_Stream(onTrack func(Cat021)) error {
+	return streamTracks("/topic/cat021tracks", parseCat021, onTrack)
+}
+
+type parseTrack func(*geojson.Feature) (Cat021, bool)
+
+func getTracks(path string, parse parseTrack) ([]Cat021, error) {
+	body, err := get(BASE_URL_BDG + path)
 
 	if err != nil {
 		return nil, err
@@ -59,31 +73,30 @@ func Cat021_Get() ([]Cat021, error) {
 	var results []Cat021
 
 	for _, feature := range fc.Features {
-		if cat021, ok := parseCat021(feature); ok {
-			results = append(results, cat021)
+		if track, ok := parse(feature); ok {
+			results = append(results, track)
 		}
 	}
 
 	return results, nil
 }
 
-// Cat021_Stream passes live tracks to onTrack. It returns when the connection ends.
-func Cat021_Stream(onTrack func(Cat021)) error {
+func streamTracks(topic string, parse parseTrack, onTrack func(Cat021)) error {
 	// The stream is next to the REST API: <service>/api and <service>/websocket/tracker.
 	// The last "/websocket" is SockJS' endpoint for plain WebSocket clients.
 	service := strings.TrimSuffix(strings.TrimSuffix(BASE_URL_BDG, "/"), "/api")
 	url := strings.Replace(service, "http", "ws", 1) + "/websocket/tracker/websocket"
 
-	return stomp.Subscribe(url, "/topic/cat021tracks", func(body []byte) {
+	return stomp.Subscribe(url, topic, func(body []byte) {
 		feature, err := geojson.UnmarshalFeature(body)
 
 		if err != nil {
-			log.Printf("Invalid Cat021 message: %v", err)
+			log.Printf("Invalid message on %s: %v", topic, err)
 			return
 		}
 
-		if cat021, ok := parseCat021(feature); ok {
-			onTrack(cat021)
+		if track, ok := parse(feature); ok {
+			onTrack(track)
 		}
 	})
 }
@@ -132,6 +145,11 @@ func Cat021_AddAircraft(tracks []Cat021) {
 	}
 
 	for i := range tracks {
+		// Some vehicles send the address of an aircraft
+		if tracks[i].Vehicle {
+			continue
+		}
+
 		aircraft := byAddress[addresses[i]]
 		if aircraft.Registration != nil {
 			tracks[i].Registration = aircraft.Registration

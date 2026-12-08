@@ -12,13 +12,24 @@ const (
 	// Below 3,000 ft reports come every few seconds, so silence means the aircraft landed.
 	maxLowTrackAge = 20 * time.Second
 	lowFlightLevel = 30
+	// The ground radar takes over once Cat021 is silent this long, as it is after landing.
+	// Near the airport Cat021 reports every 6 seconds.
+	groundRadarDelay = 8 * time.Second
 )
 
 func maxAge(track api.Cat021) time.Duration {
+	// The ground radar reports parked aircraft less often, until upstream deletes them.
+	if track.OnGround {
+		return maxTrackAge
+	}
 	if track.FlightLevel == nil || *track.FlightLevel < lowFlightLevel {
 		return maxLowTrackAge
 	}
 	return maxTrackAge
+}
+
+func isGroundRadar(track api.Cat021) bool {
+	return track.AsterixType != nil && *track.AsterixType == "Cat062"
 }
 
 // trackStore holds the newest track of each aircraft. Several sensors can report one aircraft.
@@ -40,8 +51,16 @@ func (s *trackStore) update(track api.Cat021) {
 		if !sameTrack {
 			return
 		}
-	} else if ok && !track.PositionTime.After(known.PositionTime) {
-		return
+	} else if ok {
+		newest := known.PositionTime
+
+		if isGroundRadar(track) && !isGroundRadar(known) {
+			newest = newest.Add(groundRadarDelay)
+		}
+
+		if !track.PositionTime.After(newest) {
+			return
+		}
 	}
 
 	s.tracks[*track.IcaoAddress] = track
