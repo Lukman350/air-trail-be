@@ -24,10 +24,13 @@ var Cat021Router Router = Router{
 
 const publishInterval = 5 * time.Second
 
+// New ground radar positions are sent in between. Clients cannot predict ground traffic, so they draw it late.
+const groundInterval = time.Second
+
 // How long flight history is kept for playback.
 const pathRetention = 90 * 24 * time.Hour
 
-var liveTracks = trackStore{tracks: make(map[string]api.Cat021)}
+var liveTracks = trackStore{tracks: make(map[string]api.Cat021), groundUpdates: make(map[string]time.Time)}
 
 // Every client gets all live tracks as one batch; a slow client skips to the newest.
 var cat021Hub = hub.New[*websocket.PreparedMessage]()
@@ -79,8 +82,35 @@ func publishCat021() {
 			cat021Hub.Publish(message)
 		}
 
-		time.Sleep(publishInterval)
+		publishGround(time.Now().Add(publishInterval))
 	}
+}
+
+// publishGround sends new ground radar positions until the next full batch is due.
+func publishGround(end time.Time) {
+	sent := time.Now()
+
+	for time.Until(end) > groundInterval {
+		time.Sleep(groundInterval)
+
+		now := time.Now()
+		tracks := liveTracks.groundSince(sent)
+		sent = now
+
+		if len(tracks) == 0 {
+			continue
+		}
+
+		api.Cat021_AddAircraft(tracks)
+
+		if message, err := encodeTracks(tracks); err != nil {
+			log.Printf("Encoding ground tracks failed: %v", err)
+		} else {
+			cat021Hub.Publish(message)
+		}
+	}
+
+	time.Sleep(time.Until(end))
 }
 
 // storePathPoints saves the positions that matter for a path and marks them for the clients.

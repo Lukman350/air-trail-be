@@ -96,6 +96,7 @@ Cat021 goes silent when an aircraft touches down. Cat062 (`/cat-062-track`, `/to
 
 - `parseCat062` turns a track into a `Cat021`, with `asterixType` "Cat062", `onGround` (slower than 50 kt) and `vehicle`. Upstream's speed is in m/s here. Only source `ASMGCS` is used; `SDPS` has airborne aircraft that Cat021 also has.
 - In `liveTracks`, Cat062 replaces Cat021 only after 8 s of Cat021 silence (`groundRadarDelay`); Cat021 takes over again at takeoff. `onGround` tracks are kept for 2 minutes.
+- New Cat062 positions are also sent every second (`publishGround`), as small batches between the full ones. The frontend draws ground traffic late, and this keeps that delay short.
 - Vehicles and standing aircraft are not stored in `track_points`.
 
 ## Radar (Cat048)

@@ -54,6 +54,8 @@ func textOf(text *string) string {
 type trackStore struct {
 	lock   sync.Mutex
 	tracks map[string]api.Cat021
+	// When each ground radar track last changed
+	groundUpdates map[string]time.Time
 }
 
 func (s *trackStore) update(track api.Cat021) {
@@ -73,7 +75,36 @@ func (s *trackStore) update(track api.Cat021) {
 		return
 	}
 
+	// The first ADS-B report after takeoff often has no speed yet. Without one, clients stop the aircraft in the air.
+	if ok && track.Speed == nil && track.Heading == nil {
+		track.Speed, track.Heading = known.Speed, known.Heading
+	}
+
 	s.tracks[*track.IcaoAddress] = track
+
+	if textOf(track.AsterixType) == "Cat062" {
+		s.groundUpdates[*track.IcaoAddress] = time.Now()
+	} else {
+		delete(s.groundUpdates, *track.IcaoAddress)
+	}
+}
+
+// groundSince returns the ground radar tracks that changed after start. Deleted tracks wait for snapshot.
+func (s *trackStore) groundSince(start time.Time) []api.Cat021 {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	now := time.Now().UTC()
+	var tracks []api.Cat021
+
+	for address, updated := range s.groundUpdates {
+		if track := s.tracks[address]; !updated.Before(start) && !track.IsDelete() {
+			track.UpdateTimestamp = &now
+			tracks = append(tracks, track)
+		}
+	}
+
+	return tracks
 }
 
 // snapshot returns the live tracks and forgets old ones. A deleted track is returned once.
@@ -91,6 +122,7 @@ func (s *trackStore) snapshot() []api.Cat021 {
 		// A landed aircraft is remembered longer than it is shown, so radar does not bring it back at once.
 		if age > maxTrackAge || track.IsDelete() {
 			delete(s.tracks, address)
+			delete(s.groundUpdates, address)
 		}
 
 		if !isOld {
