@@ -109,7 +109,7 @@ func parseCat021(feature *geojson.Feature) (Cat021, bool) {
 	json.Unmarshal(raw, &cat021)
 
 	// Clients identify aircraft by address, so a track needs both.
-	if !isPoint || cat021.IcaoAddress == nil {
+	if !isPoint || cat021.IcaoAddress == nil || *cat021.IcaoAddress == "" {
 		return cat021, false
 	}
 

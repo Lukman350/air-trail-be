@@ -1,6 +1,6 @@
 # Air Trail backend
 
-Live aircraft tracking over Indonesia. This Go service follows upstream streams of ADS-B tracks (ASTERIX Cat021) and of Soekarno-Hatta's ground radar (Cat062), adds aircraft registration and type from PostgreSQL, stores flight history, and sends the tracks to clients over WebSocket. It also proxies flight plan (AFTN), waypoint and photo APIs.
+Live aircraft tracking over Indonesia. This Go service follows upstream streams of ADS-B tracks (ASTERIX Cat021), radar (Cat048) and Soekarno-Hatta's ground radar (Cat062), adds aircraft registration and type from PostgreSQL, stores flight history, and sends the tracks to clients over WebSocket. It also proxies flight plan (AFTN), waypoint and photo APIs.
 
 The frontend is a separate repo, `../../JavaScript/air-trail-frontend` (React + CesiumJS), with its own CLAUDE.md.
 
@@ -21,7 +21,7 @@ go run ./cmd/import-csv                    # loads data/aircraftDatabase.csv; re
 ```
 
 - Run everything from the repo root: `.env`, `web/` and `data/` are read relative to the working directory.
-- Tests are in `internal/asmgcs`, `internal/hub`, `internal/stomp` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
+- Tests are in `internal/asmgcs`, `internal/hub`, `internal/radar`, `internal/stomp` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
 - `gofmt -l` lists every file because the Windows checkout uses CRLF. Git stores LF.
 
 ## Layout
@@ -41,6 +41,7 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar |
 | `internal/flightpath/` | Which positions to store, and where a flight starts |
 | `internal/hub/` | Generic broadcast to subscribers |
+| `internal/radar/` | Estimates speed, heading and a smoother position from radar plots |
 | `internal/stomp/` | STOMP client for the upstream stream |
 | `internal/multicast/` | UDP multicast reader, only used by `cmd/udp-test` |
 | `web/static/icons/aircraft/` | SVG per ICAO type code; names must match the frontend's `src/utils/icons.ts` |
@@ -78,11 +79,11 @@ Importing a package has side effects, in this order:
 3. `database/models` runs `AutoMigrate`.
 4. `routers` starts the Cat021 goroutines, which also write to `track_points`. Do not run the app with fake tracks on a real database.
 
-So a test in `api`, `database` or `routers` needs a database and a `.env` in that package's own directory. `asmgcs`, `hub`, `stomp` and `flightpath` are free of this.
+So a test in `api`, `database` or `routers` needs a database and a `.env` in that package's own directory. `asmgcs`, `hub`, `radar`, `stomp` and `flightpath` are free of this.
 
 ## Cat021 flow
 
-`followTracks` (upstream STOMP streams, Cat021 and Cat062) → `liveTracks` → `publishCat021` (every 5 s) → `cat021Hub` → one `sendWsMessage` goroutine per client.
+`followTracks` (upstream STOMP streams, Cat021, Cat062 and Cat048) → `liveTracks` → `publishCat021` (every 5 s) → `cat021Hub` → one `sendWsMessage` goroutine per client.
 
 - The stream is `<service>/websocket/tracker/websocket`, topic `/topic/cat021tracks`, where `<service>` is `BASE_URL_BDG` without `/api`. Each (re)connect first loads all tracks over REST, so REST polling is the fallback while the stream is down.
 - `liveTracks` (`internal/routers/track_store.go`) keeps the newest track per `icaoAddress`, because several sensors report the same aircraft. Tracks older than 2 minutes are dropped, and below 3,000 ft already after 20 s, because a landed aircraft goes silent (`maxAge`). The frontend uses the same limits. This uses the server clock, so keep it correct.
@@ -96,11 +97,21 @@ Cat021 goes silent when an aircraft touches down. Cat062 (`/cat-062-track`, `/to
 - `parseCat062` turns a track into a `Cat021`, with `asterixType` "Cat062", `onGround` (slower than 50 kt) and `vehicle`. Upstream's speed is in m/s here. Only source `ASMGCS` is used; `SDPS` has airborne aircraft that Cat021 also has.
 - In `liveTracks`, Cat062 replaces Cat021 only after 8 s of Cat021 silence (`groundRadarDelay`); Cat021 takes over again at takeoff. `onGround` tracks are kept for 2 minutes.
 - Vehicles and standing aircraft are not stored in `track_points`.
-- Upstream also has Cat048 (radar, `/cat-048-track`), not used yet. It sees aircraft that Cat021 misses, less precisely and often without speed or heading.
+
+## Radar (Cat048)
+
+Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat021 does not see, mostly around Singapore, Bali, Sulawesi and Papua. Positions are 0.3 to 3 km off, with a different error per radar.
+
+- `parseCat048` ignores the radar's own speed and heading: many radars send none, and some are wrong. `radar.Tracker` derives them from the last plots. Anything slower than 50 kt is dropped, which also removes parked aircraft and test transponders (`PARROT`).
+- In `liveTracks`, radar replaces another source, or another radar, only after 30 s of silence (`takeoverDelay`).
+- Delete messages are ignored: they repeat an old position with a new time, and slow radars send one after every plot.
+- Radar `MNO` (Manado) is skipped, because upstream places its aircraft 292 km too far south. Remove `misplacedRadar` once upstream fixes that.
+- Upstream sometimes sends nothing from a radar about an aircraft for 5 minutes, until it deletes the old track.
+- Tracks without an ICAO address are skipped, because they cannot be matched with the other sources.
 
 ## Flight history
 
-`track_points` stores positions for flight paths and future playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 450,000 rows (75 MB) a day. `flightpath.LatestFlight` decides where a flight starts: another callsign (blank ones are skipped), an hour of silence, or 20 minutes of silence between two positions below 10,000 ft, which means the aircraft was parked. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
+`track_points` stores positions for flight paths and future playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 750,000 rows (125 MB) a day, of which Cat048 is 40%. `flightpath.LatestFlight` decides where a flight starts: another callsign (blank ones are skipped), an hour of silence, or 20 minutes of silence between two positions below 10,000 ft, which means the aircraft was parked. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
 
 Upstream calls go through `get` in `internal/api/api.go` (30 s timeout, status check, `NotFoundError` on 404). The AFTN API answers with either an object or a list; both are handled.
 

@@ -15,6 +15,8 @@ const (
 	// The ground radar takes over once Cat021 is silent this long, as it is after landing.
 	// Near the airport Cat021 reports every 6 seconds.
 	groundRadarDelay = 8 * time.Second
+	// Radar is the least precise. Each radar has its own error, so switching between them waits as long.
+	radarDelay = 30 * time.Second
 )
 
 func maxAge(track api.Cat021) time.Duration {
@@ -28,8 +30,24 @@ func maxAge(track api.Cat021) time.Duration {
 	return maxTrackAge
 }
 
-func isGroundRadar(track api.Cat021) bool {
-	return track.AsterixType != nil && *track.AsterixType == "Cat062"
+// takeoverDelay returns how long known must be silent before track may replace it.
+func takeoverDelay(track, known api.Cat021) time.Duration {
+	source, knownSource := textOf(track.AsterixType), textOf(known.AsterixType)
+
+	switch {
+	case source == "Cat048" && (knownSource != "Cat048" || textOf(track.SacSicName) != textOf(known.SacSicName)):
+		return radarDelay
+	case source == "Cat062" && knownSource == "Cat021":
+		return groundRadarDelay
+	}
+	return 0
+}
+
+func textOf(text *string) string {
+	if text == nil {
+		return ""
+	}
+	return *text
 }
 
 // trackStore holds the newest track of each aircraft. Several sensors can report one aircraft.
@@ -51,16 +69,8 @@ func (s *trackStore) update(track api.Cat021) {
 		if !sameTrack {
 			return
 		}
-	} else if ok {
-		newest := known.PositionTime
-
-		if isGroundRadar(track) && !isGroundRadar(known) {
-			newest = newest.Add(groundRadarDelay)
-		}
-
-		if !track.PositionTime.After(newest) {
-			return
-		}
+	} else if ok && !track.PositionTime.After(known.PositionTime.Add(takeoverDelay(track, known))) {
+		return
 	}
 
 	s.tracks[*track.IcaoAddress] = track
@@ -75,9 +85,11 @@ func (s *trackStore) snapshot() []api.Cat021 {
 	tracks := make([]api.Cat021, 0, len(s.tracks))
 
 	for address, track := range s.tracks {
-		isOld := now.Sub(track.PositionTime) > maxAge(track)
+		age := now.Sub(track.PositionTime)
+		isOld := age > maxAge(track)
 
-		if isOld || track.IsDelete() {
+		// A landed aircraft is remembered longer than it is shown, so radar does not bring it back at once.
+		if age > maxTrackAge || track.IsDelete() {
 			delete(s.tracks, address)
 		}
 

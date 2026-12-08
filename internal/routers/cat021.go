@@ -40,6 +40,7 @@ func init() {
 
 	go followTracks("Cat021", api.Cat021_Get, api.Cat021_Stream)
 	go followTracks("Cat062", api.Cat062_Get, api.Cat062_Stream)
+	go followTracks("Cat048", api.Cat048_Get, api.Cat048_Stream)
 	go publishCat021()
 	go deleteOldPathPoints()
 }
