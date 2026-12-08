@@ -63,13 +63,13 @@ func TrackPoint_CurrentFlight(icaoAddress string) ([]TrackPoint, error) {
 		return nil, err
 	}
 
-	for i := len(points) - 1; i > 0; i-- {
-		if flightpath.IsNewFlight(points[i-1].PathPoint(), points[i].PathPoint()) {
-			return points[i:], nil
-		}
+	path := make([]flightpath.Point, len(points))
+
+	for i, point := range points {
+		path[i] = point.PathPoint()
 	}
 
-	return points, nil
+	return points[flightpath.LatestFlight(path):], nil
 }
 
 func init() {

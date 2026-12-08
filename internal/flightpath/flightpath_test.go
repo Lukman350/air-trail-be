@@ -43,9 +43,36 @@ func TestIsNewFlight(t *testing.T) {
 		"missing callsign": {Point{Time: last.Time.Add(time.Minute)}, false},
 		"other callsign":   {Point{Time: last.Time.Add(time.Minute), Callsign: "GIA2"}, true},
 		"long gap":         {Point{Time: last.Time.Add(2 * time.Hour), Callsign: "GIA1"}, true},
+		"parked":           {Point{Time: last.Time.Add(30 * time.Minute), Callsign: "GIA1"}, true},
+		"lost signal":      {Point{Time: last.Time.Add(30 * time.Minute), Callsign: "GIA1", FlightLevel: 300}, false},
 	} {
 		if got := IsNewFlight(last, test.point); got != test.want {
 			t.Errorf("%s: got %v", name, got)
+		}
+	}
+}
+
+func TestLatestFlight(t *testing.T) {
+	start := time.Now()
+
+	for name, test := range map[string]struct {
+		callsigns []string
+		want      int
+	}{
+		"no points":                    {nil, 0},
+		"one flight":                   {[]string{"", "GIA1", "", "GIA1", ""}, 0},
+		"takeoff without callsign":     {[]string{"GIA1", "GIA1", "", "", "GIA2"}, 2},
+		"three flights, only the last": {[]string{"GIA1", "GIA2", "GIA3", "GIA3"}, 2},
+		"no callsign known at the end": {[]string{"GIA1", "GIA2", ""}, 1},
+	} {
+		var points []Point
+
+		for i, callsign := range test.callsigns {
+			points = append(points, Point{Time: start.Add(time.Duration(i) * time.Minute), Callsign: callsign})
+		}
+
+		if got := LatestFlight(points); got != test.want {
+			t.Errorf("%s: got %d, want %d", name, got, test.want)
 		}
 	}
 }
