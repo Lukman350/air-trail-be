@@ -2,6 +2,7 @@ package routers
 
 import (
 	"air-trail-backend/internal/api"
+	"air-trail-backend/internal/asmgcs"
 	"sync"
 	"time"
 )
@@ -56,6 +57,8 @@ type trackStore struct {
 	tracks map[string]api.Cat021
 	// When each ground radar track last changed
 	groundUpdates map[string]time.Time
+	// Kept after a track is gone, because a parked aircraft can be silent for long
+	headings asmgcs.Headings
 }
 
 func (s *trackStore) update(track api.Cat021) {
@@ -78,6 +81,18 @@ func (s *trackStore) update(track api.Cat021) {
 	// The first ADS-B report after takeoff often has no speed yet. Without one, clients stop the aircraft in the air.
 	if ok && track.Speed == nil && track.Heading == nil {
 		track.Speed, track.Heading = known.Speed, known.Heading
+	}
+
+	// Aircraft in the air are stored too: after landing, one may stop before the ground radar sees it move.
+	if track.Speed != nil && track.Heading != nil && !track.IsDelete() {
+		heading, known := s.headings.Moved(*track.IcaoAddress, *track.Speed, *track.Heading)
+
+		// Without a known heading there is none: clients keep the one they draw.
+		if track.OnGround && !known {
+			track.Heading = nil
+		} else if track.OnGround {
+			track.Heading = &heading
+		}
 	}
 
 	s.tracks[*track.IcaoAddress] = track

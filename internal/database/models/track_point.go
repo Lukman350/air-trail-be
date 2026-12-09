@@ -72,6 +72,23 @@ func TrackPoint_CurrentFlight(icaoAddress string) ([]TrackPoint, error) {
 	return points[flightpath.LatestFlight(path):], nil
 }
 
+// TrackPoint_LastHeadings returns the last heading of each aircraft that moved since a time.
+func TrackPoint_LastHeadings(since time.Time, minSpeed float32) (map[string]float32, error) {
+	var points []TrackPoint
+
+	err := database.Pgsql.
+		Raw("SELECT DISTINCT ON (icao_address) icao_address, heading FROM track_points WHERE time > ? AND speed >= ? ORDER BY icao_address, time DESC", since, minSpeed).
+		Scan(&points).Error
+
+	headings := make(map[string]float32, len(points))
+
+	for _, point := range points {
+		headings[point.IcaoAddress] = point.Heading
+	}
+
+	return headings, err
+}
+
 func init() {
 	log.Println("[DATABASE] Running auto migration for table track_points ...")
 	if err := database.Pgsql.AutoMigrate(&TrackPoint{}); err != nil {

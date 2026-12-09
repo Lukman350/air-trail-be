@@ -40,7 +40,7 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `internal/database/` | Global `database.Pgsql` connection |
 | `internal/database/models/` | GORM models: `aircrafts_data`, `airports_data`, `routes_data`, `track_points` |
 | `internal/env/` | Loads `.env` |
-| `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar |
+| `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar, and keeps the heading of what stands still |
 | `internal/flightpath/` | Which positions to store, and where a flight starts |
 | `internal/hub/` | Generic broadcast to subscribers |
 | `internal/radar/` | Estimates speed, heading and a smoother position from radar plots |
@@ -100,6 +100,7 @@ Cat021 goes silent when an aircraft touches down. Cat062 (`/cat-062-track`, `/to
 - `parseCat062` turns a track into a `Cat021`, with `asterixType` "Cat062", `onGround` (slower than 50 kt) and `vehicle`. Upstream's speed is in m/s here. Only source `ASMGCS` is used; `SDPS` has airborne aircraft that Cat021 also has.
 - In `liveTracks`, Cat062 replaces Cat021 only after 8 s of Cat021 silence (`groundRadarDelay`); Cat021 takes over again at takeoff. `onGround` tracks are kept for 2 minutes.
 - New Cat062 positions are also sent every second (`publishGround`), as small batches between the full ones. The frontend draws ground traffic late, and this keeps that delay short.
+- Upstream's heading is 0 for anything that stands still and random below 3 kt, so `asmgcs.Headings` keeps the last one from when it moved, filled from `track_points` at startup. Without one, the heading is null and clients keep theirs.
 - Vehicles and standing aircraft are not stored in `track_points`.
 
 ## Radar (Cat048)

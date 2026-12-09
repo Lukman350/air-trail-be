@@ -2,6 +2,7 @@ package routers
 
 import (
 	"air-trail-backend/internal/api"
+	"air-trail-backend/internal/asmgcs"
 	"air-trail-backend/internal/database/models"
 	"air-trail-backend/internal/flightpath"
 	"air-trail-backend/internal/hub"
@@ -30,7 +31,7 @@ const groundInterval = time.Second
 // How long flight history is kept for playback.
 const pathRetention = 90 * 24 * time.Hour
 
-var liveTracks = trackStore{tracks: make(map[string]api.Cat021), groundUpdates: make(map[string]time.Time)}
+var liveTracks = trackStore{tracks: make(map[string]api.Cat021), groundUpdates: make(map[string]time.Time), headings: asmgcs.Headings{}}
 
 // Every client gets all live tracks as one batch; a slow client skips to the newest.
 var cat021Hub = hub.New[*websocket.PreparedMessage]()
@@ -40,6 +41,15 @@ var latestCat021 atomic.Pointer[[]api.Cat021]
 
 func init() {
 	ROUTERS = append(ROUTERS, Cat021Router)
+
+	// Aircraft that stood still since before a restart. A day covers a night parked.
+	start := time.Now()
+	if headings, err := models.TrackPoint_LastHeadings(start.Add(-24*time.Hour), asmgcs.MinHeadingSpeed); err != nil {
+		log.Printf("[Cat021] Loading headings failed: %v", err)
+	} else {
+		liveTracks.headings = headings
+		log.Printf("[Cat021] Loaded %d headings in %v", len(headings), time.Since(start).Round(time.Millisecond))
+	}
 
 	go followTracks("Cat021", api.Cat021_Get, api.Cat021_Stream)
 	go followTracks("Cat062", api.Cat062_Get, api.Cat062_Stream)
