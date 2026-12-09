@@ -72,6 +72,31 @@ func TrackPoint_CurrentFlight(icaoAddress string) ([]TrackPoint, error) {
 	return points[flightpath.LatestFlight(path):], nil
 }
 
+// TrackPoint_ByCallsign returns the points with a callsign since a time, without position, by aircraft and then by time.
+func TrackPoint_ByCallsign(callsign string, since time.Time) ([]TrackPoint, error) {
+	var points []TrackPoint
+
+	err := database.Pgsql.Select("icao_address, time, callsign, flight_level").
+		Where("time > ? AND callsign = ?", since, callsign).
+		Order("icao_address, time").
+		Find(&points).Error
+
+	return points, err
+}
+
+// TrackPoint_Between returns the points in a time range, of one aircraft or with an empty address of all, by aircraft and then by time.
+func TrackPoint_Between(from, to time.Time, icaoAddress string) ([]TrackPoint, error) {
+	var points []TrackPoint
+
+	query := database.Pgsql.Where("time >= ? AND time < ?", from, to)
+	if icaoAddress != "" {
+		query = query.Where("icao_address = ?", icaoAddress)
+	}
+	err := query.Order("icao_address, time").Find(&points).Error
+
+	return points, err
+}
+
 // TrackPoint_LastHeadings returns the last heading of each aircraft that moved since a time.
 func TrackPoint_LastHeadings(since time.Time, minSpeed float32) (map[string]float32, error) {
 	var points []TrackPoint

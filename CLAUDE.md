@@ -55,6 +55,8 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 |---|---|
 | `GET /ws/cat021-track` | WebSocket; live tracks, see Cat021 flow |
 | `GET /tracks?icao=` | Path of the latest flight from `track_points`: `[[longitude, latitude, flightLevel, unixMs], ...]` |
+| `GET /playback?from=&to=&icao=` | Stored points in a range of unix ms, at most 15 minutes, of every aircraft or only `icao`: `[{icaoAddress, callsign, registration, aircraftType, points: [[unixMs, longitude, latitude, flightLevel, speed, heading], ...]}]` |
+| `GET /flights?callsign=` | Stored flights with this ICAO callsign in the last 7 days, newest first: `[{icaoAddress, callsign, registration, aircraftType, from, to}]` in unix ms. Split with `flightpath.FlightStarts`. There is no index on callsign, so it reads all points of those days |
 | `GET /airports` | `airports_data` table |
 | `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
 | `GET /:callsign/aftn` | `BASE_URL_NODE/aftn/{callsign}`; 404 when there is no data |
@@ -119,7 +121,7 @@ Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat
 
 ## Flight history
 
-`track_points` stores positions for flight paths and future playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 750,000 rows (125 MB) a day, of which Cat048 is 40%. `flightpath.LatestFlight` decides where a flight starts: another callsign (blank ones are skipped), an hour of silence, or 20 minutes of silence between two positions below 10,000 ft, which means the aircraft was parked. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
+`track_points` stores positions for flight paths and playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 750,000 rows (125 MB) a day, of which Cat048 is 40%. `flightpath.LatestFlight` decides where a flight starts: another callsign (blank ones are skipped), an hour of silence, or 20 minutes of silence between two positions below 10,000 ft, which means the aircraft was parked. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
 
 Upstream calls go through `get` in `internal/api/api.go` (30 s timeout, status check, `NotFoundError` on 404). The AFTN API wraps the flight plan in `data`, which is null for an unknown callsign. Its old source, `BASE_URL/get-aftn`, answered only 502 on 2026-12-09.
 

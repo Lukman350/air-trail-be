@@ -42,6 +42,19 @@ func IsNewFlight(last, current Point) bool {
 		(last.Callsign != "" && current.Callsign != "" && last.Callsign != current.Callsign)
 }
 
+// FlightStarts returns where each flight starts, in points of one aircraft, oldest first.
+func FlightStarts(points []Point) []int {
+	var starts []int
+
+	for i := range points {
+		if i == 0 || IsNewFlight(points[i-1], points[i]) {
+			starts = append(starts, i)
+		}
+	}
+
+	return starts
+}
+
 // LatestFlight returns the index where the latest flight starts. Points are oldest first.
 func LatestFlight(points []Point) int {
 	callsign := ""
