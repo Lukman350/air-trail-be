@@ -16,6 +16,7 @@ go build -o build/air-trail.exe ./cmd/air-trail
 go vet ./...
 go test ./...
 go run ./cmd/import-aircraft               # fills gaps in aircrafts_data from tar1090-db; safe to repeat
+go run ./cmd/import-routes                 # replaces routes_data with VRS standing data; run every few months
 go run ./cmd/import-csv                    # loads data/aircraftDatabase.csv; replaces rows, so run import-aircraft after it
 ./deploy.sh                                # docker build + run, reads .env
 ```
@@ -32,11 +33,12 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 |---|---|
 | `cmd/air-trail/` | The server: Gin setup, CORS, static aircraft SVGs |
 | `cmd/import-aircraft/` | Adds missing aircraft, registrations and types; never replaces known values |
+| `cmd/import-routes/` | Imports where callsigns usually fly, with new codes for renamed Indonesian airports |
 | `cmd/import-csv/` | Imports the OpenSky CSV |
 | `internal/routers/` | One file per endpoint, `route.go` (registry), `websocket.go` (connection wrapper), `track_store.go` |
 | `internal/api/` | Clients for upstream HTTP APIs and their response structs |
 | `internal/database/` | Global `database.Pgsql` connection |
-| `internal/database/models/` | GORM models: `aircrafts_data`, `airports_data`, `track_points` |
+| `internal/database/models/` | GORM models: `aircrafts_data`, `airports_data`, `routes_data`, `track_points` |
 | `internal/env/` | Loads `.env` |
 | `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar |
 | `internal/flightpath/` | Which positions to store, and where a flight starts |
@@ -56,6 +58,7 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `GET /airports` | `airports_data` table |
 | `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
 | `GET /:callsign/aftn` | `BASE_URL/get-aftn/{callsign}`; 404 when there is no data |
+| `GET /:callsign/route` | `routes_data`: `["WIII", "WARR", "WAMM"]`, the usual route and not a flight plan; 404 when unknown |
 | `GET /jet_photos?reg=` | `JETPHOTOS_URL`; an upstream 404 gives an empty result |
 | `GET /aircraft/{type}.svg` | `web/static/icons/aircraft` |
 
