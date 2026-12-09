@@ -57,7 +57,7 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `GET /tracks?icao=` | Path of the latest flight from `track_points`: `[[longitude, latitude, flightLevel, unixMs], ...]` |
 | `GET /airports` | `airports_data` table |
 | `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
-| `GET /:callsign/aftn` | `BASE_URL/get-aftn/{callsign}`; 404 when there is no data |
+| `GET /:callsign/aftn` | `BASE_URL_NODE/aftn/{callsign}`; 404 when there is no data |
 | `GET /:callsign/route` | `routes_data`: `["WIII", "WARR", "WAMM"]`, the usual route and not a flight plan; 404 when unknown |
 | `GET /jet_photos?reg=` | `JETPHOTOS_URL`; an upstream 404 gives an empty result |
 | `GET /aircraft/{type}.svg` | `web/static/icons/aircraft` |
@@ -120,11 +120,11 @@ Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat
 
 `track_points` stores positions for flight paths and future playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 750,000 rows (125 MB) a day, of which Cat048 is 40%. `flightpath.LatestFlight` decides where a flight starts: another callsign (blank ones are skipped), an hour of silence, or 20 minutes of silence between two positions below 10,000 ft, which means the aircraft was parked. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
 
-Upstream calls go through `get` in `internal/api/api.go` (30 s timeout, status check, `NotFoundError` on 404). The AFTN API answers with either an object or a list; both are handled.
+Upstream calls go through `get` in `internal/api/api.go` (30 s timeout, status check, `NotFoundError` on 404). The AFTN API wraps the flight plan in `data`, which is null for an unknown callsign. Its old source, `BASE_URL/get-aftn`, answered only 502 on 2026-12-09.
 
 ## Configuration
 
-Copy `.env.example` to `.env`. Keys: `APP_ENV` (Gin mode: debug, release or test), `APP_PORT`, `BASE_URL`, `BASE_URL_BDG`, `BASE_URL_NODE`, `JETPHOTOS_URL`, `POSTGRESQL_*`. The Dockerfile copies `.env` into the image, so do not push that image to a public registry.
+Copy `.env.example` to `.env`. Keys: `APP_ENV` (Gin mode: debug, release or test), `APP_PORT`, `BASE_URL_BDG`, `BASE_URL_NODE`, `JETPHOTOS_URL`, `POSTGRESQL_*`. The Dockerfile copies `.env` into the image, so do not push that image to a public registry.
 
 Allowed origins live in two places: CORS in `cmd/air-trail/main.go` (localhost only) and the WebSocket `CheckOrigin` in `internal/routers/websocket.go` (localhost and the production domain).
 
