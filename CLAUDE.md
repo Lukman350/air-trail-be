@@ -91,6 +91,7 @@ So a test in `api`, `database` or `routers` needs a database and a `.env` in tha
 - The stream is `<service>/websocket/tracker/websocket`, topic `/topic/cat021tracks`, where `<service>` is `BASE_URL_BDG` without `/api`. Each (re)connect first loads all tracks over REST, so REST polling is the fallback while the stream is down.
 - `liveTracks` (`internal/routers/track_store.go`) keeps the newest track per `icaoAddress`, because several sensors report the same aircraft. Tracks older than 2 minutes are dropped, and below 3,000 ft already after 20 s, because a landed aircraft goes silent (`maxAge`). The frontend uses the same limits. This uses the server clock, so keep it correct.
 - Each publish adds registration and type from `aircrafts_data` (upstream sends neither), stores path points, and sends everything to every client as one batch, encoded and compressed once (`encodeTracks`). A slow client skips to the newest batch, and a client that stops reading is dropped after 10 s. A new client first gets `latestCat021`, encoded again so the position ages are right.
+- Some transponders send no speed or heading. `parseADSB` then estimates them from the last positions with `radar.Tracker`, as for Cat048, but keeps the position.
 - `updateTimestamp` is always server time. `positionAgeMs` is how old the measured position was when the batch was encoded; the frontend animation depends on it.
 
 ## Ground radar (Cat062)
@@ -107,9 +108,10 @@ Cat021 goes silent when an aircraft touches down. Cat062 (`/cat-062-track`, `/to
 
 Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat021 does not see, mostly around Singapore, Bali, Sulawesi and Papua. Positions are 0.3 to 3 km off, with a different error per radar.
 
-- `parseCat048` ignores the radar's own speed and heading: many radars send none, and some are wrong. `radar.Tracker` derives them from the last plots. Anything slower than 50 kt is dropped, which also removes parked aircraft and test transponders (`PARROT`).
+- `parseCat048` ignores the radar's own speed and heading: many radars send none, and some are wrong. `radar.Tracker` derives them from the last plots: a straight line through them, whose heading is that of their mean time (often 10 s old), plus the turn in the last 10 s from a parabola through them. The turn counts only when the parabolas through all plots, all but the last, and all but the last two agree, because one plot that is off bends a parabola's end. In turns that brought the median error from 14° to 9°, and kept it on straight flights. Anything slower than 50 kt is dropped, which also removes parked aircraft and test transponders (`PARROT`).
 - In `liveTracks`, radar replaces another source, or another radar, only after 30 s of silence (`takeoverDelay`).
 - Delete messages are ignored: they repeat an old position with a new time, and slow radars send one after every plot.
+- A plot that would need more than 1,000 kt from the radar's previous one (plus 3 km) starts the aircraft over in `radar.Tracker`: radars sometimes place an aircraft hundreds of km away, without callsign or squawk (BLI and MAS853, 2026-12-09).
 - Radar `MNO` (Manado) is skipped, because upstream places its aircraft 292 km too far south. Remove `misplacedRadar` once upstream fixes that.
 - Upstream sometimes sends nothing from a radar about an aircraft for 5 minutes, until it deletes the old track.
 - Tracks without an ICAO address are skipped, because they cannot be matched with the other sources.

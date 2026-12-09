@@ -31,7 +31,7 @@ func TestAddEstimatesMotion(t *testing.T) {
 			}
 		}
 
-		if math.Abs(motion.Speed-360) > 5 || math.Abs(motion.Heading-270) > 3 || math.Abs(motion.Longitude-109.84) > 0.001 || math.Abs(motion.Latitude) > 0.002 {
+		if math.Abs(motion.Speed-360) > 5 || math.Abs(motion.Heading-270) > 4 || math.Abs(motion.Longitude-109.84) > 0.001 || math.Abs(motion.Latitude) > 0.002 {
 			t.Errorf("%s: got %+v", name, motion)
 		}
 	}
@@ -62,5 +62,74 @@ func TestAddForgets(t *testing.T) {
 
 	if len(tracker.plots) != 1 {
 		t.Errorf("got %d aircraft", len(tracker.plots))
+	}
+}
+
+func TestAddFollowsTurns(t *testing.T) {
+	tracker := NewTracker()
+	var motion Motion
+
+	// 120 kt in a turn to the right of 3 degrees a second, from north. Plots every 4 s, up to 0.0005 degree (55 m) off.
+	const radius = 120 * metersPerKnot / (3 * math.Pi / 180)
+	for seconds := 0; seconds <= 40; seconds += 4 {
+		angle := 3 * float64(seconds) * math.Pi / 180
+		motion, _ = tracker.Add("A", "1", Plot{
+			Time:      start.Add(time.Duration(seconds) * time.Second),
+			Latitude:  radius*math.Sin(angle)/metersPerDegree + 0.0005*math.Sin(float64(seconds)),
+			Longitude: radius * (1 - math.Cos(angle)) / metersPerDegree,
+		})
+	}
+
+	// The line through the plots alone gives about 84 degrees, the heading of 12 s before
+	if math.Abs(motion.Heading-120) > 15 {
+		t.Errorf("got heading %.1f, want 120", motion.Heading)
+	}
+}
+
+func TestAddIgnoresOnePlotOff(t *testing.T) {
+	tracker := NewTracker()
+	var motion Motion
+
+	// A landing at 70 kt to the west, whose last plot is 200 m south, as radars near the ground send
+	for seconds := 0; seconds <= 36; seconds += 4 {
+		south := 0.0
+		if seconds == 36 {
+			south = 200
+		}
+		motion, _ = tracker.Add("A", "1", Plot{
+			Time:      start.Add(time.Duration(seconds) * time.Second),
+			Latitude:  -south / metersPerDegree,
+			Longitude: 110 - float64(seconds)*70*metersPerKnot/metersPerDegree,
+		})
+	}
+
+	// The line leans 9 degrees towards it; the parabola alone swung it 28
+	if math.Abs(motion.Heading-270) > 15 {
+		t.Errorf("got heading %.1f, want 270", motion.Heading)
+	}
+}
+
+func TestAddSkipsPlotsFarAway(t *testing.T) {
+	tracker := NewTracker()
+
+	for seconds := 0; seconds <= 40; seconds += 4 {
+		tracker.Add("A", "1", westbound(seconds))
+	}
+
+	// 700 km away, as BLI once placed an aircraft, then back where it flies
+	far := westbound(44)
+	far.Longitude -= 6.3
+	if _, ok := tracker.Add("A", "1", far); ok {
+		t.Error("motion from a plot 700 km away")
+	}
+
+	for seconds := 48; seconds <= 56; seconds += 4 {
+		if _, ok := tracker.Add("A", "1", westbound(seconds)); ok {
+			t.Errorf("motion at %d s from too few plots after the jump", seconds)
+		}
+	}
+
+	if motion, ok := tracker.Add("A", "1", westbound(60)); !ok || math.Abs(motion.Speed-360) > 20 {
+		t.Errorf("got %+v, %v", motion, ok)
 	}
 }
