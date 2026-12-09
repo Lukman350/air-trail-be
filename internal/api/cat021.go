@@ -3,6 +3,7 @@ package api
 import (
 	"air-trail-backend/internal/database"
 	"air-trail-backend/internal/database/models"
+	"air-trail-backend/internal/radar"
 	"air-trail-backend/internal/stomp"
 	"encoding/json"
 	"log"
@@ -47,12 +48,41 @@ type Cat021 struct {
 
 // Cat021_Get returns all tracks upstream knows. Several can belong to one aircraft.
 func Cat021_Get() ([]Cat021, error) {
-	return getTracks("/cat-021-track", parseCat021)
+	return getTracks("/cat-021-track", parseADSB)
 }
 
 // Cat021_Stream passes live tracks to onTrack. It returns when the connection ends.
 func Cat021_Stream(onTrack func(Cat021)) error {
-	return streamTracks("/topic/cat021tracks", parseCat021, onTrack)
+	return streamTracks("/topic/cat021tracks", parseADSB, onTrack)
+}
+
+var adsbTracker = radar.NewTracker()
+
+// parseADSB fills in speed and heading from the last positions when a transponder sends none.
+// Without them, clients draw the aircraft standing still and pointing north.
+func parseADSB(feature *geojson.Feature) (Cat021, bool) {
+	track, ok := parseCat021(feature)
+
+	if !ok || track.IsDelete() || (track.Speed != nil && track.Heading != nil) {
+		return track, ok
+	}
+
+	motion, known := adsbTracker.Add("ADS-B", *track.IcaoAddress, radar.Plot{
+		Time:      track.PositionTime,
+		Latitude:  track.Latitude,
+		Longitude: track.Longitude,
+	})
+
+	if known && track.Speed == nil {
+		speed := float32(motion.Speed)
+		track.Speed = &speed
+	}
+	if known && track.Heading == nil {
+		heading := float32(motion.Heading)
+		track.Heading = &heading
+	}
+
+	return track, true
 }
 
 type parseTrack func(*geojson.Feature) (Cat021, bool)

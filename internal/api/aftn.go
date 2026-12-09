@@ -1,45 +1,37 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
 )
 
-// [
-//     {
-//         "datetime": "2025-10-06 10:03:51",
-//         "registration": "PKGUD",
-//         "departure": "WAHS",
-//         "destination": "WIII",
-//         "duration": "0050",
-//         "speed": "N042",
-//         "altitude": "F260",
-//         "route": "ANY W17N KIDET W16 IMU CKG ",
-//         "raw":"NDP5554 071058      FF WRRRYAYD 071058 WAHSZPZX DEP-GIA239-WAHS1057-WIII-DOF/251007)",
-//         "dof": "251007",
-//         "etaProgress": 17,
+// {
+//     "success": true,
+//     "message": "Fetched current AFTN flight data successfully",
+//     "data": {
+//         "datetime": "2026-12-09 07:19:07",
+//         "registration": "PKGQJ",
+//         "departure": "WIII",
+//         "destination": "WALL",
+//         "duration": "0159",
+//         "speed": "N0463",
+//         "altitude": "F350",
+//         "raw": "(DEP-CTV446/A2374-WIII0719-WALL-DOF/261209)",
+//         "dof": "261209",
+//         "etaProgress": 38.2,
 //         "message_type": "DEP",
-//         "call_sign": "GIA239",
-//         "aircraft_type": "B738",
-//         "departure_time": "1055",
-//         "destination_time": "1057",
-//         "schedule_departure_utc": "2025-10-07T10:55:51Z",
-//         "schedule_destination_utc": "2025-10-07T11:45:51Z",
-//         "actual_departure_utc": "2025-10-07T10:57:00Z",
-//         "departure_airport": {
-//             "city": "JENDERAL AHMAD YANI",
-//             "country": "Indonesia",
-//             "airport_name": "JENDERAL AHMAD YANI"
-//         },
-//         "destination_airport": {
-//             "city": "SOEKARNO-HATTA",
-//             "country": "Indonesia",
-//             "airport_name": "SOEKARNO-HATTA"
-//         }
+//         "aircraft_type": "A320",
+//         "route": "EGUKO T9 SILJA",
+//         "departure_time": "0700",
+//         "schedule_departure_utc": "2026-12-09T07:00:00Z",
+//         "schedule_destination_utc": "2026-12-09T08:59:00Z",
+//         "actual_departure_utc": "2026-12-09T07:19:00Z",
+//         "call_sign": "CTV446",
+//         "departure_airport": {"city": "JAKARTA", "country": "Indonesia", "airport_name": "SOEKARNO-HATTA"},
+//         "destination_airport": {"city": "BALIKPAPAN", "country": "Indonesia", "airport_name": "SULTAN AJI MUHAMMAD SULAIMAN SEPINGGAN"}
 //     }
-// ]
+// }
 
 type Airport struct {
 	City        string `json:"city"`
@@ -58,12 +50,11 @@ type Aftn struct {
 	Route                  string  `json:"route"`
 	Raw                    string  `json:"raw"`
 	Dof                    string  `json:"dof"`
-	EtaProgress            int64   `json:"etaProgress"`
+	EtaProgress            float64 `json:"etaProgress"`
 	MessageType            string  `json:"message_type"`
 	CallSign               *string `json:"call_sign"`
 	AircraftType           string  `json:"aircraft_type"`
 	DepartureTime          string  `json:"departure_time"`
-	DestinationTime        string  `json:"destination_time"`
 	ScheduleDepartureUTC   string  `json:"schedule_departure_utc"`
 	ScheduleDestinationUTC string  `json:"schedule_destination_utc"`
 	ActualDepartureUTC     string  `json:"actual_departure_utc"`
@@ -72,28 +63,26 @@ type Aftn struct {
 }
 
 func (aftn *Aftn) GetByCallsign(callsign string) error {
-	body, err := get(fmt.Sprintf("%s/get-aftn/%s", BASE_URL, url.PathEscape(callsign)))
+	body, err := get(fmt.Sprintf("%s/aftn/%s", BASE_URL_NODE, url.PathEscape(callsign)))
 
 	if err != nil {
 		return err
 	}
 
-	// Upstream answers with one object or a list, and an empty list when the callsign is unknown.
-	if !bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
-		body = append(append([]byte("["), body...), ']')
+	// Upstream answers 200 with null data when the callsign is unknown
+	var result struct {
+		Data *Aftn `json:"data"`
 	}
 
-	var results []Aftn
-
-	if err := json.Unmarshal(body, &results); err != nil {
+	if err := json.Unmarshal(body, &result); err != nil {
 		return err
 	}
 
-	if len(results) == 0 || results[0].CallSign == nil {
+	if result.Data == nil || result.Data.CallSign == nil {
 		return &NotFoundError{Message: fmt.Sprintf("No aftn data found for %s", callsign)}
 	}
 
-	*aftn = results[0]
+	*aftn = *result.Data
 
 	return nil
 }

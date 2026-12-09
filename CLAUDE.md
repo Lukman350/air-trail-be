@@ -40,7 +40,7 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `internal/database/` | Global `database.Pgsql` connection |
 | `internal/database/models/` | GORM models: `aircrafts_data`, `airports_data`, `routes_data`, `track_points` |
 | `internal/env/` | Loads `.env` |
-| `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar |
+| `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar, and keeps the heading of what stands still |
 | `internal/flightpath/` | Which positions to store, and where a flight starts |
 | `internal/hub/` | Generic broadcast to subscribers |
 | `internal/radar/` | Estimates speed, heading and a smoother position from radar plots |
@@ -57,7 +57,7 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `GET /tracks?icao=` | Path of the latest flight from `track_points`: `[[longitude, latitude, flightLevel, unixMs], ...]` |
 | `GET /airports` | `airports_data` table |
 | `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
-| `GET /:callsign/aftn` | `BASE_URL/get-aftn/{callsign}`; 404 when there is no data |
+| `GET /:callsign/aftn` | `BASE_URL_NODE/aftn/{callsign}`; 404 when there is no data |
 | `GET /:callsign/route` | `routes_data`: `["WIII", "WARR", "WAMM"]`, the usual route and not a flight plan; 404 when unknown |
 | `GET /jet_photos?reg=` | `JETPHOTOS_URL`; an upstream 404 gives an empty result |
 | `GET /aircraft/{type}.svg` | `web/static/icons/aircraft` |
@@ -91,6 +91,7 @@ So a test in `api`, `database` or `routers` needs a database and a `.env` in tha
 - The stream is `<service>/websocket/tracker/websocket`, topic `/topic/cat021tracks`, where `<service>` is `BASE_URL_BDG` without `/api`. Each (re)connect first loads all tracks over REST, so REST polling is the fallback while the stream is down.
 - `liveTracks` (`internal/routers/track_store.go`) keeps the newest track per `icaoAddress`, because several sensors report the same aircraft. Tracks older than 2 minutes are dropped, and below 3,000 ft already after 20 s, because a landed aircraft goes silent (`maxAge`). The frontend uses the same limits. This uses the server clock, so keep it correct.
 - Each publish adds registration and type from `aircrafts_data` (upstream sends neither), stores path points, and sends everything to every client as one batch, encoded and compressed once (`encodeTracks`). A slow client skips to the newest batch, and a client that stops reading is dropped after 10 s. A new client first gets `latestCat021`, encoded again so the position ages are right.
+- Some transponders send no speed or heading. `parseADSB` then estimates them from the last positions with `radar.Tracker`, as for Cat048, but keeps the position.
 - `updateTimestamp` is always server time. `positionAgeMs` is how old the measured position was when the batch was encoded; the frontend animation depends on it.
 
 ## Ground radar (Cat062)
@@ -100,15 +101,17 @@ Cat021 goes silent when an aircraft touches down. Cat062 (`/cat-062-track`, `/to
 - `parseCat062` turns a track into a `Cat021`, with `asterixType` "Cat062", `onGround` (slower than 50 kt) and `vehicle`. Upstream's speed is in m/s here. Only source `ASMGCS` is used; `SDPS` has airborne aircraft that Cat021 also has.
 - In `liveTracks`, Cat062 replaces Cat021 only after 8 s of Cat021 silence (`groundRadarDelay`); Cat021 takes over again at takeoff. `onGround` tracks are kept for 2 minutes.
 - New Cat062 positions are also sent every second (`publishGround`), as small batches between the full ones. The frontend draws ground traffic late, and this keeps that delay short.
+- Upstream's heading is 0 for anything that stands still and random below 3 kt, so `asmgcs.Headings` keeps the last one from when it moved, filled from `track_points` at startup. Without one, the heading is null and clients keep theirs.
 - Vehicles and standing aircraft are not stored in `track_points`.
 
 ## Radar (Cat048)
 
 Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat021 does not see, mostly around Singapore, Bali, Sulawesi and Papua. Positions are 0.3 to 3 km off, with a different error per radar.
 
-- `parseCat048` ignores the radar's own speed and heading: many radars send none, and some are wrong. `radar.Tracker` derives them from the last plots. Anything slower than 50 kt is dropped, which also removes parked aircraft and test transponders (`PARROT`).
+- `parseCat048` ignores the radar's own speed and heading: many radars send none, and some are wrong. `radar.Tracker` derives them from the last plots: a straight line through them, whose heading is that of their mean time (often 10 s old), plus the turn in the last 10 s from a parabola through them. The turn counts only when the parabolas through all plots, all but the last, and all but the last two agree, because one plot that is off bends a parabola's end. In turns that brought the median error from 14° to 9°, and kept it on straight flights. Anything slower than 50 kt is dropped, which also removes parked aircraft and test transponders (`PARROT`).
 - In `liveTracks`, radar replaces another source, or another radar, only after 30 s of silence (`takeoverDelay`).
 - Delete messages are ignored: they repeat an old position with a new time, and slow radars send one after every plot.
+- A plot that would need more than 1,000 kt from the radar's previous one (plus 3 km) starts the aircraft over in `radar.Tracker`: radars sometimes place an aircraft hundreds of km away, without callsign or squawk (BLI and MAS853, 2026-12-09).
 - Radar `MNO` (Manado) is skipped, because upstream places its aircraft 292 km too far south. Remove `misplacedRadar` once upstream fixes that.
 - Upstream sometimes sends nothing from a radar about an aircraft for 5 minutes, until it deletes the old track.
 - Tracks without an ICAO address are skipped, because they cannot be matched with the other sources.
@@ -117,11 +120,11 @@ Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat
 
 `track_points` stores positions for flight paths and future playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 750,000 rows (125 MB) a day, of which Cat048 is 40%. `flightpath.LatestFlight` decides where a flight starts: another callsign (blank ones are skipped), an hour of silence, or 20 minutes of silence between two positions below 10,000 ft, which means the aircraft was parked. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
 
-Upstream calls go through `get` in `internal/api/api.go` (30 s timeout, status check, `NotFoundError` on 404). The AFTN API answers with either an object or a list; both are handled.
+Upstream calls go through `get` in `internal/api/api.go` (30 s timeout, status check, `NotFoundError` on 404). The AFTN API wraps the flight plan in `data`, which is null for an unknown callsign. Its old source, `BASE_URL/get-aftn`, answered only 502 on 2026-12-09.
 
 ## Configuration
 
-Copy `.env.example` to `.env`. Keys: `APP_ENV` (Gin mode: debug, release or test), `APP_PORT`, `BASE_URL`, `BASE_URL_BDG`, `BASE_URL_NODE`, `JETPHOTOS_URL`, `POSTGRESQL_*`. The Dockerfile copies `.env` into the image, so do not push that image to a public registry.
+Copy `.env.example` to `.env`. Keys: `APP_ENV` (Gin mode: debug, release or test), `APP_PORT`, `BASE_URL_BDG`, `BASE_URL_NODE`, `JETPHOTOS_URL`, `POSTGRESQL_*`. The Dockerfile copies `.env` into the image, so do not push that image to a public registry.
 
 Allowed origins live in two places: CORS in `cmd/air-trail/main.go` (localhost only) and the WebSocket `CheckOrigin` in `internal/routers/websocket.go` (localhost and the production domain).
 
