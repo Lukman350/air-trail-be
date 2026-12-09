@@ -92,6 +92,7 @@ So a test in `api`, `database` or `routers` needs a database and a `.env` in tha
 - `liveTracks` (`internal/routers/track_store.go`) keeps the newest track per `icaoAddress`, because several sensors report the same aircraft. Tracks older than 2 minutes are dropped, and below 3,000 ft already after 20 s, because a landed aircraft goes silent (`maxAge`). The frontend uses the same limits. This uses the server clock, so keep it correct.
 - Each publish adds registration and type from `aircrafts_data` (upstream sends neither), stores path points, and sends everything to every client as one batch, encoded and compressed once (`encodeTracks`). A slow client skips to the newest batch, and a client that stops reading is dropped after 10 s. A new client first gets `latestCat021`, encoded again so the position ages are right.
 - Some transponders send no speed or heading. `parseADSB` then estimates them from the last positions with `radar.Tracker`, as for Cat048, but keeps the position.
+- `mode3A` is the squawk, from Cat021 and Cat048 alike. Many reports leave it out, and Cat062 never has one; the frontend keeps the last one.
 - `updateTimestamp` is always server time. `positionAgeMs` is how old the measured position was when the batch was encoded; the frontend animation depends on it.
 
 ## Ground radar (Cat062)

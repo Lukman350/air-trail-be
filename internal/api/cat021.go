@@ -23,6 +23,7 @@ type Cat021 struct {
 	SystemTrackID   *string     `json:"systemTrackID"`
 	TimeOfMessage   *float32    `json:"timeOfMessage"`
 	FlightLevel     *float32    `json:"flightLevel"`
+	Mode3A          *string     `json:"mode3A"` // squawk, such as "7700"; not in every report
 	Callsign        *string     `json:"callsign"`
 	IcaoAddress     *string     `json:"icaoAddress"`
 	Speed           *float32    `json:"speed"`
