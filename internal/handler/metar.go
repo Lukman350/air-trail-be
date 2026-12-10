@@ -10,12 +10,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type metarQuery struct {
+type MetarQueryParams struct {
 	Icao string `form:"icao" binding:"required,len=4,alpha"`
 }
 
 func (h handlers) metar(ctx *gin.Context) {
-	var params metarQuery
+	var params MetarQueryParams
 	if err := ctx.ShouldBind(&params); err != nil {
 		message(ctx, http.StatusBadRequest, err.Error())
 		return

@@ -45,6 +45,7 @@ func message(ctx *gin.Context, status int, text string) {
 	ctx.JSON(status, gin.H{"message": text})
 }
 
-type callsignURI struct {
+// The names of the binding structs appear in validation errors, which clients see: keep them.
+type CallsignBinding struct {
 	Callsign string `uri:"callsign" json:"callsign" binding:"required"`
 }

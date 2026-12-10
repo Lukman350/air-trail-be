@@ -10,13 +10,13 @@ import (
 // About twice the live aircraft, so one request covers them all
 const maxRouteCallsigns = 1000
 
-type routesQuery struct {
+type RoutesQueryParams struct {
 	Callsigns string `form:"callsigns" binding:"required"` // comma separated
 }
 
 // usualRoutes returns the usual routes of many callsigns: {"GIA408": ["WIII", "WARR"]}. Unknown callsigns are left out.
 func (h handlers) usualRoutes(ctx *gin.Context) {
-	var params routesQuery
+	var params RoutesQueryParams
 
 	if err := ctx.ShouldBindQuery(&params); err != nil {
 		message(ctx, http.StatusBadRequest, err.Error())
@@ -47,7 +47,7 @@ func (h handlers) usualRoutes(ctx *gin.Context) {
 
 // usualRoute returns the airports a callsign usually flies between: ["WIII", "WARR", "WAMM"]
 func (h handlers) usualRoute(ctx *gin.Context) {
-	var params callsignURI
+	var params CallsignBinding
 
 	if err := ctx.ShouldBindUri(&params); err != nil {
 		message(ctx, http.StatusBadRequest, err.Error())

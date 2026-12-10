@@ -32,7 +32,7 @@ func (h handlers) waypoints(ctx *gin.Context) {
 }
 
 func (h handlers) aftn(ctx *gin.Context) {
-	var params callsignURI
+	var params CallsignBinding
 
 	if err := ctx.ShouldBindUri(&params); err != nil {
 		message(ctx, http.StatusBadRequest, err.Error())
@@ -52,12 +52,12 @@ func (h handlers) aftn(ctx *gin.Context) {
 	}
 }
 
-type jetPhotosQuery struct {
+type JetPhotosQueryParams struct {
 	Registration string `form:"reg" json:"reg" binding:"required"`
 }
 
 func (h handlers) jetPhotos(ctx *gin.Context) {
-	var params jetPhotosQuery
+	var params JetPhotosQueryParams
 
 	if err := ctx.ShouldBind(&params); err != nil {
 		message(ctx, http.StatusBadRequest, err.Error())

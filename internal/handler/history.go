@@ -8,13 +8,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type pathQuery struct {
+type TracksQueryParams struct {
 	Icao string `form:"icao" binding:"required"`
 }
 
 // path returns the path of an aircraft's latest flight: [[longitude, latitude, flightLevel, unixMs], ...]
 func (h handlers) path(ctx *gin.Context) {
-	var params pathQuery
+	var params TracksQueryParams
 
 	if err := ctx.ShouldBindQuery(&params); err != nil {
 		message(ctx, http.StatusBadRequest, err.Error())
@@ -31,7 +31,7 @@ func (h handlers) path(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, result)
 }
 
-type playbackQuery struct {
+type PlaybackQueryParams struct {
 	From int64  `form:"from" binding:"required"` // unix ms
 	To   int64  `form:"to" binding:"required"`
 	Icao string `form:"icao"` // optional: only this aircraft
@@ -39,7 +39,7 @@ type playbackQuery struct {
 
 // playback returns the stored positions of all aircraft, or of one, between two times, for replaying them.
 func (h handlers) playback(ctx *gin.Context) {
-	var params playbackQuery
+	var params PlaybackQueryParams
 
 	if err := ctx.ShouldBindQuery(&params); err != nil {
 		message(ctx, http.StatusBadRequest, err.Error())
@@ -63,13 +63,13 @@ func (h handlers) playback(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, tracks)
 }
 
-type flightsQuery struct {
+type FlightsQueryParams struct {
 	Callsign string `form:"callsign" binding:"required"`
 }
 
 // flights returns the stored flights with a callsign in the last days, newest first, for playback.
 func (h handlers) flights(ctx *gin.Context) {
-	var params flightsQuery
+	var params FlightsQueryParams
 
 	if err := ctx.ShouldBindQuery(&params); err != nil {
 		message(ctx, http.StatusBadRequest, err.Error())
