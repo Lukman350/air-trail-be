@@ -3,6 +3,7 @@
 package main
 
 import (
+	"air-trail-backend/internal/config"
 	"air-trail-backend/internal/database"
 	"air-trail-backend/internal/model"
 	"encoding/csv"
@@ -14,7 +15,7 @@ import (
 )
 
 func main() {
-	db := database.Pgsql
+	db := database.MustOpen(config.Load().Database)
 
 	f, err := os.Open("data/aircraftDatabase.csv")
 	if err != nil {

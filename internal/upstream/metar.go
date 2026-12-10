@@ -1,4 +1,4 @@
-package api
+package upstream
 
 import (
 	"air-trail-backend/internal/model"
@@ -8,9 +8,9 @@ import (
 
 const metarURL = "https://aviationweather.gov/api/data/metar?format=json&ids="
 
-// Metar_Get returns the latest METAR of an airport, and a NotFoundError when it has none.
-func Metar_Get(icao string) (*model.Metar, error) {
-	body, err := get(metarURL + url.QueryEscape(icao))
+// Metar returns the latest METAR of an airport, and a NotFoundError when it has none.
+func (c *Client) Metar(icao string) (*model.Metar, error) {
+	body, err := c.get(metarURL + url.QueryEscape(icao))
 	if err != nil {
 		return nil, err
 	}

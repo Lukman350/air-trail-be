@@ -1,4 +1,4 @@
-package api
+package upstream
 
 import (
 	"air-trail-backend/internal/model"
@@ -8,9 +8,10 @@ import (
 	"net/url"
 )
 
-func GetJetPhotos(registration string) (model.JetPhotosResponse, error) {
+// JetPhotos returns the photos of an aircraft; none is an empty result.
+func (c *Client) JetPhotos(registration string) (model.JetPhotosResponse, error) {
 	result := model.JetPhotosResponse{}
-	body, err := get(fmt.Sprintf("%s?reg=%s&only_jp=true", JETPHOTOS_URL, url.QueryEscape(registration)))
+	body, err := c.get(fmt.Sprintf("%s?reg=%s&only_jp=true", c.cfg.JetPhotosURL, url.QueryEscape(registration)))
 
 	// No photos is a normal answer, not a failure.
 	var notFound *model.NotFoundError

@@ -1,4 +1,4 @@
-package api
+package upstream
 
 import (
 	"air-trail-backend/internal/asmgcs"
@@ -14,14 +14,14 @@ const (
 	minFlyingSpeed = 50
 )
 
-// Cat062_Get returns the aircraft and vehicles the ground radar sees, now only at Soekarno-Hatta.
-func Cat062_Get() ([]model.Cat021, error) {
-	return getTracks("/cat-062-track", parseCat062)
+// Cat062 returns the aircraft and vehicles the ground radar sees, now only at Soekarno-Hatta.
+func (c *Client) Cat062() ([]model.Cat021, error) {
+	return c.getTracks("/cat-062-track", parseCat062)
 }
 
-// Cat062_Stream passes live ground radar tracks to onTrack. It returns when the connection ends.
-func Cat062_Stream(onTrack func(model.Cat021)) error {
-	return streamTracks("/topic/cat062tracks", parseCat062, onTrack)
+// StreamCat062 passes live ground radar tracks to onTrack. It returns when the connection ends.
+func (c *Client) StreamCat062(onTrack func(model.Cat021)) error {
+	return c.streamTracks("/topic/cat062tracks", parseCat062, onTrack)
 }
 
 // parseCat062 gives a Cat062 track the form of a Cat021 track, so clients handle both alike.

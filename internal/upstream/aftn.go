@@ -1,4 +1,4 @@
-package api
+package upstream
 
 import (
 	"air-trail-backend/internal/model"
@@ -7,9 +7,9 @@ import (
 	"net/url"
 )
 
-// Aftn_Get returns the flight plan of a callsign, and a NotFoundError when upstream has none.
-func Aftn_Get(callsign string) (*model.Aftn, error) {
-	body, err := get(fmt.Sprintf("%s/aftn/%s", BASE_URL_NODE, url.PathEscape(callsign)))
+// Aftn returns the flight plan of a callsign, and a NotFoundError when upstream has none.
+func (c *Client) Aftn(callsign string) (*model.Aftn, error) {
+	body, err := c.get(fmt.Sprintf("%s/aftn/%s", c.cfg.BaseURLNode, url.PathEscape(callsign)))
 
 	if err != nil {
 		return nil, err

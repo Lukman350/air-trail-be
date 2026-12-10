@@ -1,4 +1,4 @@
-package routers
+package service
 
 import (
 	"air-trail-backend/internal/asmgcs"

@@ -1,27 +1,14 @@
+// Package database opens the PostgreSQL connection and creates the tables.
 package database
 
 import (
 	"air-trail-backend/internal/config"
-	_ "air-trail-backend/internal/env" // loads .env before init reads it; goes in the wiring step
 	"air-trail-backend/internal/model"
 	"log"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
-
-var Pgsql *gorm.DB
-
-func init() {
-	db, err := Open(config.FromEnv().Database)
-
-	if err != nil {
-		log.Fatalf("Failed to connect to database: %v", err)
-		return
-	}
-
-	Pgsql = db
-}
 
 // Open connects to PostgreSQL.
 func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
@@ -34,6 +21,20 @@ func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
 	log.Printf("Connected to database %s at %s:%s", cfg.Name, cfg.Host, cfg.Port)
 
 	return db, nil
+}
+
+// MustOpen connects and migrates, as every program here starts. It exits when the database is unreachable;
+// a failed migration is only logged.
+func MustOpen(cfg config.DatabaseConfig) *gorm.DB {
+	db, err := Open(cfg)
+
+	if err != nil {
+		log.Fatalf("Failed to connect to database: %v", err)
+	}
+
+	_ = Migrate(db)
+
+	return db
 }
 
 // Migrate creates or updates the tables. It goes on after a failed table and returns the last error.

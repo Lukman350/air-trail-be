@@ -1,4 +1,4 @@
-package api
+package upstream
 
 import (
 	"air-trail-backend/internal/model"
@@ -9,8 +9,9 @@ import (
 	"github.com/paulmach/orb/geojson"
 )
 
-func Waypoint_Get() ([]model.Waypoint, error) {
-	body, err := get(BASE_URL_NODE + "/geojson/waypoint")
+// Waypoints returns the named points of the airways.
+func (c *Client) Waypoints() ([]model.Waypoint, error) {
+	body, err := c.get(c.cfg.BaseURLNode + "/geojson/waypoint")
 
 	if err != nil {
 		log.Println(err.Error())

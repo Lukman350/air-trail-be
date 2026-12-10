@@ -1,8 +1,12 @@
 package main
 
 import (
-	"air-trail-backend/internal/env"
-	"air-trail-backend/internal/routers"
+	"air-trail-backend/internal/config"
+	"air-trail-backend/internal/database"
+	"air-trail-backend/internal/handler"
+	"air-trail-backend/internal/repository"
+	"air-trail-backend/internal/service"
+	"air-trail-backend/internal/upstream"
 	"log"
 	"time"
 
@@ -11,10 +15,22 @@ import (
 )
 
 func main() {
-	mode := env.GetEnv("APP_ENV", "debug")
-	port := env.GetEnv("APP_PORT", "8080")
+	cfg := config.Load()
+	gin.SetMode(cfg.Mode)
 
-	gin.SetMode(mode)
+	db := database.MustOpen(cfg.Database)
+
+	aircraft := repository.NewAircraft(db)
+	trackPoints := repository.NewTrackPoints(db)
+	up := upstream.New(cfg.Upstream)
+
+	tracking := service.NewTracking([]service.TrackFeed{
+		{Name: "Cat021", Get: up.Cat021, Stream: up.StreamCat021},
+		{Name: "Cat062", Get: up.Cat062, Stream: up.StreamCat062},
+		{Name: "Cat048", Get: up.Cat048, Stream: up.StreamCat048},
+	}, aircraft, trackPoints)
+	tracking.Start()
+
 	router := gin.Default()
 
 	cors := cors.New(cors.Config{
@@ -32,10 +48,19 @@ func main() {
 	aircraftIcons.Use(cors)
 	aircraftIcons.Static("/", "./web/static/icons/aircraft")
 
-	routers.InitRouters(router)
+	handler.Register(router, handler.Deps{
+		Tracking: tracking,
+		Playback: service.NewPlayback(trackPoints, aircraft),
+		Flights:  service.NewFlights(trackPoints, aircraft),
+		Paths:    service.NewPaths(trackPoints),
+		Routes:   service.NewRoutes(repository.NewRoutes(db)),
+		Metar:    service.NewMetar(up),
+		Airports: repository.NewAirports(db),
+		Upstream: up,
+	})
 
-	log.Printf("🚀 Starting application in %s mode on localhost:%s", gin.Mode(), port)
-	if err := router.Run(":" + port); err != nil {
+	log.Printf("🚀 Starting application in %s mode on localhost:%s", gin.Mode(), cfg.Port)
+	if err := router.Run(":" + cfg.Port); err != nil {
 		log.Fatal(err)
 	}
 }

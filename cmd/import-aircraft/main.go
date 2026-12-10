@@ -4,7 +4,7 @@ package main
 
 import (
 	"air-trail-backend/internal/database"
-	_ "air-trail-backend/internal/database/models" // creates the table
+	"air-trail-backend/internal/config"
 	"bufio"
 	"compress/gzip"
 	"log"
@@ -37,6 +37,8 @@ WHERE (coalesce(old.registration, '') = '' AND excluded.registration IS NOT NULL
 var validAddress = regexp.MustCompile(`^[0-9a-f]{6}$`)
 
 func main() {
+	gdb := database.MustOpen(config.Load().Database) // creates the table
+
 	client := http.Client{Timeout: 5 * time.Minute}
 
 	response, err := client.Get(source)
@@ -83,7 +85,7 @@ func main() {
 	}
 	add(extra)
 
-	db, err := database.Pgsql.DB()
+	db, err := gdb.DB()
 	if err != nil {
 		log.Fatal(err)
 	}

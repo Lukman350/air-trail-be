@@ -1,4 +1,4 @@
-package api
+package upstream
 
 import (
 	"air-trail-backend/internal/model"
@@ -10,21 +10,19 @@ import (
 // Upstream places everything this radar sees 2.63 degrees (292 km) too far south (measured 2026-12-08).
 const misplacedRadar = "MNO"
 
-var radarTracker = radar.NewTracker()
-
-// Cat048_Get returns the aircraft the radars see.
-func Cat048_Get() ([]model.Cat021, error) {
-	return getTracks("/cat-048-track", parseCat048)
+// Cat048 returns the aircraft the radars see.
+func (c *Client) Cat048() ([]model.Cat021, error) {
+	return c.getTracks("/cat-048-track", c.parseCat048)
 }
 
-// Cat048_Stream passes live radar tracks to onTrack. It returns when the connection ends.
-func Cat048_Stream(onTrack func(model.Cat021)) error {
-	return streamTracks("/topic/cat048tracks", parseCat048, onTrack)
+// StreamCat048 passes live radar tracks to onTrack. It returns when the connection ends.
+func (c *Client) StreamCat048(onTrack func(model.Cat021)) error {
+	return c.streamTracks("/topic/cat048tracks", c.parseCat048, onTrack)
 }
 
 // parseCat048 gives a radar plot the form of a Cat021 track, with SacSicName as the radar's name.
 // It only accepts flying aircraft, so parked ones and test transponders are left out.
-func parseCat048(feature *geojson.Feature) (model.Cat021, bool) {
+func (c *Client) parseCat048(feature *geojson.Feature) (model.Cat021, bool) {
 	track, ok := parseCat021(feature)
 	source, _ := feature.Properties["datasource"].(string)
 
@@ -37,7 +35,7 @@ func parseCat048(feature *geojson.Feature) (model.Cat021, bool) {
 		return track, false
 	}
 
-	motion, ok := radarTracker.Add(source, *track.IcaoAddress, radar.Plot{
+	motion, ok := c.radarTracker.Add(source, *track.IcaoAddress, radar.Plot{
 		Time:      track.PositionTime,
 		Latitude:  track.Latitude,
 		Longitude: track.Longitude,
