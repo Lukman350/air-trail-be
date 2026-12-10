@@ -36,6 +36,36 @@ func Route_Get(callsign string) (*Route, error) {
 	return &routes[0], nil
 }
 
+// Route_GetMany returns the airports of the callsigns that have a route, by callsign, like Route_Get.
+func Route_GetMany(callsigns []string) (map[string]string, error) {
+	keys := make([]string, 0, 2*len(callsigns))
+	for _, callsign := range callsigns {
+		keys = append(keys, callsign, leadingZeros.ReplaceAllString(callsign, "$1$2"))
+	}
+
+	var routes []Route
+	if err := database.Pgsql.Where("callsign IN ?", keys).Find(&routes).Error; err != nil {
+		return nil, err
+	}
+
+	byCallsign := make(map[string]string, len(routes))
+	for _, route := range routes {
+		byCallsign[route.Callsign] = route.Airports
+	}
+
+	found := make(map[string]string)
+	for _, callsign := range callsigns {
+		// The exact callsign first
+		if airports, ok := byCallsign[callsign]; ok {
+			found[callsign] = airports
+		} else if airports, ok := byCallsign[leadingZeros.ReplaceAllString(callsign, "$1$2")]; ok {
+			found[callsign] = airports
+		}
+	}
+
+	return found, nil
+}
+
 func init() {
 	log.Println("[DATABASE] Running auto migration for table routes_data ...")
 	if err := database.Pgsql.AutoMigrate(&Route{}); err != nil {
