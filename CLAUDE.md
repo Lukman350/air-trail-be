@@ -61,6 +61,8 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
 | `GET /:callsign/aftn` | `BASE_URL_NODE/aftn/{callsign}`; 404 when there is no data |
 | `GET /:callsign/route` | `routes_data`: `["WIII", "WARR", "WAMM"]`, the usual route and not a flight plan; 404 when unknown |
+| `GET /routes?callsigns=A,B` | The usual routes of up to 1,000 callsigns at once: `{"GIA408": ["WIII", "WARR"]}`; unknown callsigns are left out. For the airport board |
+| `GET /metar?icao=` | The latest METAR of an airport from aviationweather.gov, decoded (`api.Metar`); 404 when it has none. Kept 5 minutes per airport, because upstream allows 100 requests a minute |
 | `GET /jet_photos?reg=` | `JETPHOTOS_URL`; an upstream 404 gives an empty result |
 | `GET /aircraft/{type}.svg` | `web/static/icons/aircraft` |
 

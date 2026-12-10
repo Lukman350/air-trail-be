@@ -16,7 +16,7 @@ var (
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}
 
-// get returns the body of a 200 response, and a NotFoundError for a 404.
+// get returns the body of a 200 response, and a NotFoundError for a 404 or 204.
 func get(url string) ([]byte, error) {
 	response, err := httpClient.Get(url)
 
@@ -29,7 +29,7 @@ func get(url string) ([]byte, error) {
 	switch response.StatusCode {
 	case http.StatusOK:
 		return io.ReadAll(response.Body)
-	case http.StatusNotFound:
+	case http.StatusNotFound, http.StatusNoContent:
 		return nil, &NotFoundError{Message: "Upstream data not found"}
 	default:
 		return nil, fmt.Errorf("upstream returned %s", response.Status)
