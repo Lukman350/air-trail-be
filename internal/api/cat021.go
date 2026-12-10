@@ -2,7 +2,7 @@ package api
 
 import (
 	"air-trail-backend/internal/database"
-	"air-trail-backend/internal/database/models"
+	"air-trail-backend/internal/model"
 	"air-trail-backend/internal/radar"
 	"air-trail-backend/internal/stomp"
 	"encoding/json"
@@ -14,46 +14,13 @@ import (
 	"github.com/paulmach/orb/geojson"
 )
 
-// Cat021 is a live track. Cat062 tracks from the ground radar get the same form.
-type Cat021 struct {
-	AsterixType     *string     `json:"asterixType"`
-	Sac             *int        `json:"sac"`
-	Sic             *int        `json:"sic"`
-	SacSicName      *string     `json:"sacSicName"`
-	SystemTrackID   *string     `json:"systemTrackID"`
-	TimeOfMessage   *float32    `json:"timeOfMessage"`
-	FlightLevel     *float32    `json:"flightLevel"`
-	Mode3A          *string     `json:"mode3A"` // squawk, such as "7700"; not in every report
-	Callsign        *string     `json:"callsign"`
-	IcaoAddress     *string     `json:"icaoAddress"`
-	Speed           *float32    `json:"speed"`
-	Heading         *float32    `json:"heading"`
-	FirIcao         *string     `json:"firIcao"`
-	FirName         *string     `json:"firName"`
-	FpDep           *string     `json:"fpDep"`
-	FpDest          *string     `json:"fpDest"`
-	FpRoute         *string     `json:"fpRoute"`
-	AircraftType    *string     `json:"aircraftType"`
-	Registration    *string     `json:"registration"`
-	UpdateTimestamp *time.Time  `json:"updateTimestamp"`
-	UpdateDelete    *string     `json:"updateDelete"`
-	Coordinates     *[2]float64 `json:"coordinates"`
-	Latitude        float64     `json:"latitude"`
-	Longitude       float64     `json:"longitude"`
-	OnGround        bool        `json:"onGround,omitempty"`   // only known from the ground radar
-	Vehicle         bool        `json:"vehicle,omitempty"`    // an airport vehicle
-	PositionTime    time.Time   `json:"-"`                    // when upstream measured the position
-	PositionAgeMs   int64       `json:"positionAgeMs"`        // set when sending
-	PathTimeMs      int64       `json:"pathTimeMs,omitempty"` // set when this position is stored as a path point
-}
-
 // Cat021_Get returns all tracks upstream knows. Several can belong to one aircraft.
-func Cat021_Get() ([]Cat021, error) {
+func Cat021_Get() ([]model.Cat021, error) {
 	return getTracks("/cat-021-track", parseADSB)
 }
 
 // Cat021_Stream passes live tracks to onTrack. It returns when the connection ends.
-func Cat021_Stream(onTrack func(Cat021)) error {
+func Cat021_Stream(onTrack func(model.Cat021)) error {
 	return streamTracks("/topic/cat021tracks", parseADSB, onTrack)
 }
 
@@ -61,7 +28,7 @@ var adsbTracker = radar.NewTracker()
 
 // parseADSB fills in speed and heading from the last positions when a transponder sends none.
 // Without them, clients draw the aircraft standing still and pointing north.
-func parseADSB(feature *geojson.Feature) (Cat021, bool) {
+func parseADSB(feature *geojson.Feature) (model.Cat021, bool) {
 	track, ok := parseCat021(feature)
 
 	if !ok || track.IsDelete() || (track.Speed != nil && track.Heading != nil) {
@@ -86,9 +53,9 @@ func parseADSB(feature *geojson.Feature) (Cat021, bool) {
 	return track, true
 }
 
-type parseTrack func(*geojson.Feature) (Cat021, bool)
+type parseTrack func(*geojson.Feature) (model.Cat021, bool)
 
-func getTracks(path string, parse parseTrack) ([]Cat021, error) {
+func getTracks(path string, parse parseTrack) ([]model.Cat021, error) {
 	body, err := get(BASE_URL_BDG + path)
 
 	if err != nil {
@@ -101,7 +68,7 @@ func getTracks(path string, parse parseTrack) ([]Cat021, error) {
 		return nil, err
 	}
 
-	var results []Cat021
+	var results []model.Cat021
 
 	for _, feature := range fc.Features {
 		if track, ok := parse(feature); ok {
@@ -112,7 +79,7 @@ func getTracks(path string, parse parseTrack) ([]Cat021, error) {
 	return results, nil
 }
 
-func streamTracks(topic string, parse parseTrack, onTrack func(Cat021)) error {
+func streamTracks(topic string, parse parseTrack, onTrack func(model.Cat021)) error {
 	// The stream is next to the REST API: <service>/api and <service>/websocket/tracker.
 	// The last "/websocket" is SockJS' endpoint for plain WebSocket clients.
 	service := strings.TrimSuffix(strings.TrimSuffix(BASE_URL_BDG, "/"), "/api")
@@ -132,8 +99,8 @@ func streamTracks(topic string, parse parseTrack, onTrack func(Cat021)) error {
 	})
 }
 
-func parseCat021(feature *geojson.Feature) (Cat021, bool) {
-	var cat021 Cat021
+func parseCat021(feature *geojson.Feature) (model.Cat021, bool) {
+	var cat021 model.Cat021
 
 	point, isPoint := feature.Geometry.(orb.Point)
 	raw, _ := json.Marshal(feature.Properties)
@@ -159,18 +126,18 @@ func parseCat021(feature *geojson.Feature) (Cat021, bool) {
 }
 
 // Cat021_AddAircraft fills in registration and type from the aircraft table.
-func Cat021_AddAircraft(tracks []Cat021) {
+func Cat021_AddAircraft(tracks []model.Cat021) {
 	addresses := make([]string, len(tracks))
 	for i, track := range tracks {
 		addresses[i] = *track.IcaoAddress
 	}
 
-	var aircrafts []models.Aircraft
+	var aircrafts []model.Aircraft
 	if err := database.Pgsql.Where("icao24 IN ?", addresses).Find(&aircrafts).Error; err != nil {
 		log.Printf("Aircraft lookup failed: %v", err)
 	}
 
-	byAddress := make(map[string]models.Aircraft, len(aircrafts))
+	byAddress := make(map[string]model.Aircraft, len(aircrafts))
 	for _, aircraft := range aircrafts {
 		byAddress[aircraft.Icao24] = aircraft
 	}
@@ -188,23 +155,6 @@ func Cat021_AddAircraft(tracks []Cat021) {
 		if aircraft.TypeCode != nil {
 			tracks[i].AircraftType = aircraft.TypeCode
 		}
-	}
-}
-
-func (cat021 Cat021) IsDelete() bool {
-	return cat021.UpdateDelete != nil && *cat021.UpdateDelete == "DELETE"
-}
-
-func (cat021 Cat021) TrackPoint() models.TrackPoint {
-	return models.TrackPoint{
-		IcaoAddress: *cat021.IcaoAddress,
-		Time:        cat021.PositionTime,
-		Callsign:    strings.TrimSpace(valueOf(cat021.Callsign)),
-		Latitude:    cat021.Latitude,
-		Longitude:   cat021.Longitude,
-		FlightLevel: valueOf(cat021.FlightLevel),
-		Speed:       valueOf(cat021.Speed),
-		Heading:     valueOf(cat021.Heading),
 	}
 }
 

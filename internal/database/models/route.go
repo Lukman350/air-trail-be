@@ -2,27 +2,17 @@ package models
 
 import (
 	"air-trail-backend/internal/database"
+	"air-trail-backend/internal/model"
 	"log"
 	"regexp"
 )
-
-// Route is where a callsign usually flies, not a flight plan. Filled by cmd/import-routes.
-type Route struct {
-	Callsign string `gorm:"primaryKey;size:12"`
-	// ICAO codes in order, like WIII-WARR-WAMM
-	Airports string `gorm:"not null"`
-}
-
-func (Route) TableName() string {
-	return "routes_data"
-}
 
 // THY066 is THY66 in the source.
 var leadingZeros = regexp.MustCompile(`^([A-Z]{3})0+(\d)`)
 
 // Route_Get returns nil when the callsign is unknown.
-func Route_Get(callsign string) (*Route, error) {
-	var routes []Route
+func Route_Get(callsign string) (*model.Route, error) {
+	var routes []model.Route
 
 	err := database.Pgsql.
 		Where("callsign IN ?", []string{callsign, leadingZeros.ReplaceAllString(callsign, "$1$2")}).
@@ -43,7 +33,7 @@ func Route_GetMany(callsigns []string) (map[string]string, error) {
 		keys = append(keys, callsign, leadingZeros.ReplaceAllString(callsign, "$1$2"))
 	}
 
-	var routes []Route
+	var routes []model.Route
 	if err := database.Pgsql.Where("callsign IN ?", keys).Find(&routes).Error; err != nil {
 		return nil, err
 	}
@@ -68,7 +58,7 @@ func Route_GetMany(callsigns []string) (map[string]string, error) {
 
 func init() {
 	log.Println("[DATABASE] Running auto migration for table routes_data ...")
-	if err := database.Pgsql.AutoMigrate(&Route{}); err != nil {
+	if err := database.Pgsql.AutoMigrate(&model.Route{}); err != nil {
 		log.Printf("[DATABASE] Auto migration failed for table routes_data: %v\n", err)
 	}
 }

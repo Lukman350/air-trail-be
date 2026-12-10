@@ -19,8 +19,8 @@ var playbackRoute = Router{
 }
 
 type PlaybackQueryParams struct {
-	From int64 `form:"from" binding:"required"` // unix ms
-	To   int64 `form:"to" binding:"required"`
+	From int64  `form:"from" binding:"required"` // unix ms
+	To   int64  `form:"to" binding:"required"`
 	Icao string `form:"icao"` // optional: only this aircraft
 }
 

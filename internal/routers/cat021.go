@@ -6,6 +6,7 @@ import (
 	"air-trail-backend/internal/database/models"
 	"air-trail-backend/internal/flightpath"
 	"air-trail-backend/internal/hub"
+	"air-trail-backend/internal/model"
 	"encoding/json"
 	"log"
 	"maps"
@@ -31,13 +32,13 @@ const groundInterval = time.Second
 // How long flight history is kept for playback.
 const pathRetention = 90 * 24 * time.Hour
 
-var liveTracks = trackStore{tracks: make(map[string]api.Cat021), groundUpdates: make(map[string]time.Time), headings: asmgcs.Headings{}}
+var liveTracks = trackStore{tracks: make(map[string]model.Cat021), groundUpdates: make(map[string]time.Time), headings: asmgcs.Headings{}}
 
 // Every client gets all live tracks as one batch; a slow client skips to the newest.
 var cat021Hub = hub.New[*websocket.PreparedMessage]()
 
 // latestCat021 lets a new client draw the map without waiting for the next batch.
-var latestCat021 atomic.Pointer[[]api.Cat021]
+var latestCat021 atomic.Pointer[[]model.Cat021]
 
 func init() {
 	ROUTERS = append(ROUTERS, Cat021Router)
@@ -59,7 +60,7 @@ func init() {
 }
 
 // followTracks keeps liveTracks current from a stream. While the stream is down, this loop polls REST.
-func followTracks(name string, get func() ([]api.Cat021, error), stream func(func(api.Cat021)) error) {
+func followTracks(name string, get func() ([]model.Cat021, error), stream func(func(model.Cat021)) error) {
 	for {
 		if tracks, err := get(); err != nil {
 			log.Printf("%s request failed: %v", name, err)
@@ -125,8 +126,8 @@ func publishGround(end time.Time) {
 
 // storePathPoints saves the positions that matter for a path and marks them for the clients.
 // stored holds the last saved point per aircraft.
-func storePathPoints(tracks []api.Cat021, stored map[string]flightpath.Point) {
-	var points []models.TrackPoint
+func storePathPoints(tracks []model.Cat021, stored map[string]flightpath.Point) {
+	var points []model.TrackPoint
 	var indexes []int
 	live := make(map[string]bool, len(tracks))
 
@@ -246,7 +247,7 @@ func sendWsMessage(ws *WebSocket, updates <-chan *websocket.PreparedMessage) {
 }
 
 // encodeTracks makes one message for all clients, so it is encoded and compressed only once.
-func encodeTracks(tracks []api.Cat021) (*websocket.PreparedMessage, error) {
+func encodeTracks(tracks []model.Cat021) (*websocket.PreparedMessage, error) {
 	batch := make([]any, len(tracks))
 
 	for i, data := range tracks {

@@ -2,6 +2,7 @@ package routers
 
 import (
 	"air-trail-backend/internal/api"
+	"air-trail-backend/internal/model"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -30,11 +31,11 @@ func AftnHandler(ctx *gin.Context) {
 		return
 	}
 
-	var result = api.Aftn{}
+	result, err := api.Aftn_Get(callsign.Callsign)
 
-	if err := result.GetByCallsign(callsign.Callsign); err != nil {
+	if err != nil {
 		switch err.(type) {
-		case *api.NotFoundError:
+		case *model.NotFoundError:
 			ctx.JSON(http.StatusNotFound, gin.H{"message": err.Error()})
 		default:
 			ctx.JSON(http.StatusInternalServerError, gin.H{"message": err.Error()})

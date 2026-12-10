@@ -2,6 +2,7 @@ package routers
 
 import (
 	"air-trail-backend/internal/api"
+	"air-trail-backend/internal/model"
 	"errors"
 	"log"
 	"net/http"
@@ -27,7 +28,7 @@ type MetarQueryParams struct {
 const metarMaxAge = 5 * time.Minute
 
 type cachedMetar struct {
-	metar *api.Metar
+	metar *model.Metar
 	at    time.Time
 }
 
@@ -52,7 +53,7 @@ func metarHandler(ctx *gin.Context) {
 	}
 
 	metar, err := api.Metar_Get(icao)
-	var notFound *api.NotFoundError
+	var notFound *model.NotFoundError
 	switch {
 	case errors.As(err, &notFound):
 		ctx.JSON(http.StatusNotFound, gin.H{"message": "No METAR for " + icao})

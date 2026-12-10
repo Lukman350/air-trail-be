@@ -2,6 +2,7 @@ package api
 
 import (
 	"air-trail-backend/internal/asmgcs"
+	"air-trail-backend/internal/model"
 	"strings"
 
 	"github.com/paulmach/orb/geojson"
@@ -14,17 +15,17 @@ const (
 )
 
 // Cat062_Get returns the aircraft and vehicles the ground radar sees, now only at Soekarno-Hatta.
-func Cat062_Get() ([]Cat021, error) {
+func Cat062_Get() ([]model.Cat021, error) {
 	return getTracks("/cat-062-track", parseCat062)
 }
 
 // Cat062_Stream passes live ground radar tracks to onTrack. It returns when the connection ends.
-func Cat062_Stream(onTrack func(Cat021)) error {
+func Cat062_Stream(onTrack func(model.Cat021)) error {
 	return streamTracks("/topic/cat062tracks", parseCat062, onTrack)
 }
 
 // parseCat062 gives a Cat062 track the form of a Cat021 track, so clients handle both alike.
-func parseCat062(feature *geojson.Feature) (Cat021, bool) {
+func parseCat062(feature *geojson.Feature) (model.Cat021, bool) {
 	track, ok := parseCat021(feature)
 
 	// The other source, SDPS, has airborne aircraft that Cat021 also has.

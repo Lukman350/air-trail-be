@@ -4,7 +4,7 @@ package main
 
 import (
 	"air-trail-backend/internal/database"
-	"air-trail-backend/internal/database/models"
+	"air-trail-backend/internal/model"
 	"encoding/csv"
 	"fmt"
 	"log"
@@ -40,7 +40,7 @@ func main() {
 
 		// '8a003c','2017-09-15 00:10:03',0,0,,'',Indonesia,'',,,L2J,'',AIRBUS,Airbus,A330 341,0,'','','',INDONESIA,'',GIA,Garuda Indonesia,'',,,PK-GPG,'','165','',A333,0
 
-		aircraft := models.Aircraft{
+		aircraft := model.Aircraft{
 			Icao24:           safeGet(row, 0),
 			Country:          optional(row, 6),
 			Registration:     optional(row, 26),

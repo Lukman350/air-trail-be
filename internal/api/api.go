@@ -2,6 +2,7 @@ package api
 
 import (
 	"air-trail-backend/internal/env"
+	"air-trail-backend/internal/model"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,7 +31,7 @@ func get(url string) ([]byte, error) {
 	case http.StatusOK:
 		return io.ReadAll(response.Body)
 	case http.StatusNotFound, http.StatusNoContent:
-		return nil, &NotFoundError{Message: "Upstream data not found"}
+		return nil, &model.NotFoundError{Message: "Upstream data not found"}
 	default:
 		return nil, fmt.Errorf("upstream returned %s", response.Status)
 	}

@@ -1,8 +1,8 @@
 package routers
 
 import (
-	"air-trail-backend/internal/api"
 	"air-trail-backend/internal/asmgcs"
+	"air-trail-backend/internal/model"
 	"sync"
 	"time"
 )
@@ -20,7 +20,7 @@ const (
 	radarDelay = 30 * time.Second
 )
 
-func maxAge(track api.Cat021) time.Duration {
+func maxAge(track model.Cat021) time.Duration {
 	// The ground radar reports parked aircraft less often, until upstream deletes them.
 	if track.OnGround {
 		return maxTrackAge
@@ -32,7 +32,7 @@ func maxAge(track api.Cat021) time.Duration {
 }
 
 // takeoverDelay returns how long known must be silent before track may replace it.
-func takeoverDelay(track, known api.Cat021) time.Duration {
+func takeoverDelay(track, known model.Cat021) time.Duration {
 	source, knownSource := textOf(track.AsterixType), textOf(known.AsterixType)
 
 	switch {
@@ -54,14 +54,14 @@ func textOf(text *string) string {
 // trackStore holds the newest track of each aircraft. Several sensors can report one aircraft.
 type trackStore struct {
 	lock   sync.Mutex
-	tracks map[string]api.Cat021
+	tracks map[string]model.Cat021
 	// When each ground radar track last changed
 	groundUpdates map[string]time.Time
 	// Kept after a track is gone, because a parked aircraft can be silent for long
 	headings asmgcs.Headings
 }
 
-func (s *trackStore) update(track api.Cat021) {
+func (s *trackStore) update(track model.Cat021) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
@@ -105,12 +105,12 @@ func (s *trackStore) update(track api.Cat021) {
 }
 
 // groundSince returns the ground radar tracks that changed after start. Deleted tracks wait for snapshot.
-func (s *trackStore) groundSince(start time.Time) []api.Cat021 {
+func (s *trackStore) groundSince(start time.Time) []model.Cat021 {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
 	now := time.Now().UTC()
-	var tracks []api.Cat021
+	var tracks []model.Cat021
 
 	for address, updated := range s.groundUpdates {
 		if track := s.tracks[address]; !updated.Before(start) && !track.IsDelete() {
@@ -123,12 +123,12 @@ func (s *trackStore) groundSince(start time.Time) []api.Cat021 {
 }
 
 // snapshot returns the live tracks and forgets old ones. A deleted track is returned once.
-func (s *trackStore) snapshot() []api.Cat021 {
+func (s *trackStore) snapshot() []model.Cat021 {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
 	now := time.Now().UTC()
-	tracks := make([]api.Cat021, 0, len(s.tracks))
+	tracks := make([]model.Cat021, 0, len(s.tracks))
 
 	for address, track := range s.tracks {
 		age := now.Sub(track.PositionTime)

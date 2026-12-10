@@ -1,6 +1,7 @@
 package api
 
 import (
+	"air-trail-backend/internal/model"
 	"encoding/json"
 	"log"
 
@@ -8,15 +9,7 @@ import (
 	"github.com/paulmach/orb/geojson"
 )
 
-type Waypoint struct {
-	Name      string  `json:"name"`
-	Type      string  `json:"type"`
-	RouteType string  `json:"route_type"`
-	Latitude  float64 `json:"latitude"`
-	Longitude float64 `json:"longitude"`
-}
-
-func Waypoint_Get() ([]Waypoint, error) {
+func Waypoint_Get() ([]model.Waypoint, error) {
 	body, err := get(BASE_URL_NODE + "/geojson/waypoint")
 
 	if err != nil {
@@ -30,7 +23,7 @@ func Waypoint_Get() ([]Waypoint, error) {
 		return nil, err
 	}
 
-	var result []Waypoint
+	var result []model.Waypoint
 
 	for _, feature := range fc.Features {
 		var coordinates [2]float64
@@ -40,7 +33,7 @@ func Waypoint_Get() ([]Waypoint, error) {
 			coordinates = geometry
 		}
 
-		var waypoint Waypoint
+		var waypoint model.Waypoint
 		raw, _ := json.Marshal(feature.Properties)
 		json.Unmarshal(raw, &waypoint)
 		waypoint.Latitude = coordinates[1]

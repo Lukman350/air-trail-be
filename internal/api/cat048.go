@@ -1,6 +1,7 @@
 package api
 
 import (
+	"air-trail-backend/internal/model"
 	"air-trail-backend/internal/radar"
 
 	"github.com/paulmach/orb/geojson"
@@ -12,18 +13,18 @@ const misplacedRadar = "MNO"
 var radarTracker = radar.NewTracker()
 
 // Cat048_Get returns the aircraft the radars see.
-func Cat048_Get() ([]Cat021, error) {
+func Cat048_Get() ([]model.Cat021, error) {
 	return getTracks("/cat-048-track", parseCat048)
 }
 
 // Cat048_Stream passes live radar tracks to onTrack. It returns when the connection ends.
-func Cat048_Stream(onTrack func(Cat021)) error {
+func Cat048_Stream(onTrack func(model.Cat021)) error {
 	return streamTracks("/topic/cat048tracks", parseCat048, onTrack)
 }
 
 // parseCat048 gives a radar plot the form of a Cat021 track, with SacSicName as the radar's name.
 // It only accepts flying aircraft, so parked ones and test transponders are left out.
-func parseCat048(feature *geojson.Feature) (Cat021, bool) {
+func parseCat048(feature *geojson.Feature) (model.Cat021, bool) {
 	track, ok := parseCat021(feature)
 	source, _ := feature.Properties["datasource"].(string)
 
