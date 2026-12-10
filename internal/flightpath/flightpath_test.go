@@ -76,3 +76,16 @@ func TestLatestFlight(t *testing.T) {
 		}
 	}
 }
+
+func TestFlightStarts(t *testing.T) {
+	start := time.Now()
+	at := func(minutes int, flightLevel float32) Point {
+		return Point{Time: start.Add(time.Duration(minutes) * time.Minute), Callsign: "GIA1", FlightLevel: flightLevel}
+	}
+	// Two flights a day apart, and a gap of 30 minutes in cruise that is not a landing
+	points := []Point{at(0, 50), at(1, 300), at(31, 300), at(60, 50), at(24*60, 50), at(24*60+5, 200)}
+
+	if got := FlightStarts(points); len(got) != 2 || got[0] != 0 || got[1] != 4 {
+		t.Errorf("FlightStarts = %v, want [0 4]", got)
+	}
+}

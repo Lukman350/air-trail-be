@@ -1,40 +1,64 @@
+// Package database opens the PostgreSQL connection and creates the tables.
 package database
 
 import (
-	"air-trail-backend/internal/env"
-	"fmt"
+	"air-trail-backend/internal/config"
+	"air-trail-backend/internal/model"
 	"log"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-var Pgsql *gorm.DB
+// Open connects to PostgreSQL.
+func Open(cfg config.DatabaseConfig) (*gorm.DB, error) {
+	db, err := gorm.Open(postgres.Open(cfg.DSN()), &gorm.Config{})
 
-func init() {
-	var (
-		DB_HOST     = env.GetEnv("POSTGRESQL_HOST", "localhost")
-		DB_USER     = env.GetEnv("POSTGRESQL_USERNAME", "postgres")
-		DB_PASSWORD = env.GetEnv("POSTGRESQL_PASSWORD", "")
-		DB_NAME     = env.GetEnv("POSTGRESQL_DBNAME", "air_trail_db")
-		DB_PORT     = env.GetEnv("POSTGRESQL_PORT", "5432")
-	)
+	if err != nil {
+		return nil, err
+	}
 
-	dsn := fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=disable TimeZone=Asia/Jakarta",
-		DB_HOST,
-		DB_USER,
-		DB_PASSWORD,
-		DB_NAME,
-		DB_PORT,
-	)
+	log.Printf("Connected to database %s at %s:%s", cfg.Name, cfg.Host, cfg.Port)
 
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	return db, nil
+}
+
+// MustOpen connects and migrates, as every program here starts. It exits when the database is unreachable;
+// a failed migration is only logged.
+func MustOpen(cfg config.DatabaseConfig) *gorm.DB {
+	db, err := Open(cfg)
 
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
-		return
 	}
 
-	Pgsql = db
-	log.Printf("Connected to database %s at %s:%s", DB_NAME, DB_HOST, DB_PORT)
+	_ = Migrate(db)
+
+	return db
+}
+
+// Migrate creates or updates the tables. It goes on after a failed table and returns the last error.
+func Migrate(db *gorm.DB) error {
+	tables := []struct {
+		name  string
+		model any
+	}{
+		{"aircrafts_data", &model.Aircraft{}},
+		{"airports_data", &model.Airport{}},
+		{"routes_data", &model.Route{}},
+		{"track_points", &model.TrackPoint{}},
+	}
+
+	var last error
+
+	for _, table := range tables {
+		log.Printf("[DATABASE] Running auto migration for table %s ...", table.name)
+
+		if err := db.AutoMigrate(table.model); err != nil {
+			log.Printf("[DATABASE] Auto migration failed for table %s: %v\n", table.name, err)
+			last = err
+		}
+	}
+
+	return last
 }

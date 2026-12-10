@@ -1,0 +1,150 @@
+package service
+
+import (
+	"air-trail-backend/internal/asmgcs"
+	"air-trail-backend/internal/model"
+	"sync"
+	"time"
+)
+
+// Older positions are hidden. Keep in sync with getMaxPositionAge in the frontend's aircraftInterpolator.ts.
+const (
+	maxTrackAge = 2 * time.Minute
+	// Below 3,000 ft reports come every few seconds, so silence means the aircraft landed.
+	maxLowTrackAge = 20 * time.Second
+	lowFlightLevel = 30
+	// The ground radar takes over once Cat021 is silent this long, as it is after landing.
+	// Near the airport Cat021 reports every 6 seconds.
+	groundRadarDelay = 8 * time.Second
+	// Radar is the least precise. Each radar has its own error, so switching between them waits as long.
+	radarDelay = 30 * time.Second
+)
+
+func maxAge(track model.Cat021) time.Duration {
+	// The ground radar reports parked aircraft less often, until upstream deletes them.
+	if track.OnGround {
+		return maxTrackAge
+	}
+	if track.FlightLevel == nil || *track.FlightLevel < lowFlightLevel {
+		return maxLowTrackAge
+	}
+	return maxTrackAge
+}
+
+// takeoverDelay returns how long known must be silent before track may replace it.
+func takeoverDelay(track, known model.Cat021) time.Duration {
+	source, knownSource := textOf(track.AsterixType), textOf(known.AsterixType)
+
+	switch {
+	case source == "Cat048" && (knownSource != "Cat048" || textOf(track.SacSicName) != textOf(known.SacSicName)):
+		return radarDelay
+	case source == "Cat062" && knownSource == "Cat021":
+		return groundRadarDelay
+	}
+	return 0
+}
+
+func textOf(text *string) string {
+	if text == nil {
+		return ""
+	}
+	return *text
+}
+
+// trackStore holds the newest track of each aircraft. Several sensors can report one aircraft.
+type trackStore struct {
+	lock   sync.Mutex
+	tracks map[string]model.Cat021
+	// When each ground radar track last changed
+	groundUpdates map[string]time.Time
+	// Kept after a track is gone, because a parked aircraft can be silent for long
+	headings asmgcs.Headings
+}
+
+func (s *trackStore) update(track model.Cat021) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	known, ok := s.tracks[*track.IcaoAddress]
+
+	if track.IsDelete() {
+		// Another sensor may still see the aircraft.
+		sameTrack := ok && known.SystemTrackID != nil && track.SystemTrackID != nil && *known.SystemTrackID == *track.SystemTrackID
+
+		if !sameTrack {
+			return
+		}
+	} else if ok && !track.PositionTime.After(known.PositionTime.Add(takeoverDelay(track, known))) {
+		return
+	}
+
+	// The first ADS-B report after takeoff often has no speed yet. Without one, clients stop the aircraft in the air.
+	if ok && track.Speed == nil && track.Heading == nil {
+		track.Speed, track.Heading = known.Speed, known.Heading
+	}
+
+	// Aircraft in the air are stored too: after landing, one may stop before the ground radar sees it move.
+	if track.Speed != nil && track.Heading != nil && !track.IsDelete() {
+		heading, known := s.headings.Moved(*track.IcaoAddress, *track.Speed, *track.Heading)
+
+		// Without a known heading there is none: clients keep the one they draw.
+		if track.OnGround && !known {
+			track.Heading = nil
+		} else if track.OnGround {
+			track.Heading = &heading
+		}
+	}
+
+	s.tracks[*track.IcaoAddress] = track
+
+	if textOf(track.AsterixType) == "Cat062" {
+		s.groundUpdates[*track.IcaoAddress] = time.Now()
+	} else {
+		delete(s.groundUpdates, *track.IcaoAddress)
+	}
+}
+
+// groundSince returns the ground radar tracks that changed after start. Deleted tracks wait for snapshot.
+func (s *trackStore) groundSince(start time.Time) []model.Cat021 {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	now := time.Now().UTC()
+	var tracks []model.Cat021
+
+	for address, updated := range s.groundUpdates {
+		if track := s.tracks[address]; !updated.Before(start) && !track.IsDelete() {
+			track.UpdateTimestamp = &now
+			tracks = append(tracks, track)
+		}
+	}
+
+	return tracks
+}
+
+// snapshot returns the live tracks and forgets old ones. A deleted track is returned once.
+func (s *trackStore) snapshot() []model.Cat021 {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	now := time.Now().UTC()
+	tracks := make([]model.Cat021, 0, len(s.tracks))
+
+	for address, track := range s.tracks {
+		age := now.Sub(track.PositionTime)
+		isOld := age > maxAge(track)
+
+		// A landed aircraft is remembered longer than it is shown, so radar does not bring it back at once.
+		if age > maxTrackAge || track.IsDelete() {
+			delete(s.tracks, address)
+			delete(s.groundUpdates, address)
+		}
+
+		if !isOld {
+			track.UpdateTimestamp = &now
+			tracks = append(tracks, track)
+		}
+	}
+
+	return tracks
+}

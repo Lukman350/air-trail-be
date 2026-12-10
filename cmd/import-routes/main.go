@@ -4,7 +4,7 @@ package main
 
 import (
 	"air-trail-backend/internal/database"
-	_ "air-trail-backend/internal/database/models" // creates the table
+	"air-trail-backend/internal/config"
 	"compress/gzip"
 	"encoding/csv"
 	"log"
@@ -22,6 +22,8 @@ var newCodes = strings.NewReplacer(
 )
 
 func main() {
+	gdb := database.MustOpen(config.Load().Database) // creates the table
+
 	client := http.Client{Timeout: 5 * time.Minute}
 
 	response, err := client.Get(source)
@@ -59,7 +61,7 @@ func main() {
 		}
 	}
 
-	db, err := database.Pgsql.DB()
+	db, err := gdb.DB()
 	if err != nil {
 		log.Fatal(err)
 	}
