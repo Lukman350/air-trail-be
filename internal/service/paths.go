@@ -32,7 +32,7 @@ func (p *Paths) Latest(icaoAddress string) ([][4]float64, error) {
 		path[i] = point.PathPoint()
 	}
 
-	points = points[flightpath.LatestFlight(path):]
+	points = cleanPath(points[flightpath.LatestFlight(path):])
 	result := make([][4]float64, len(points))
 
 	for i, point := range points {

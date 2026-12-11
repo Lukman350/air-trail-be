@@ -41,17 +41,22 @@ func (p *Playback) Tracks(from, to time.Time, icaoAddress string) ([]*PlaybackTr
 
 	tracks := []*PlaybackTrack{}
 
-	for _, point := range points {
-		if len(tracks) == 0 || tracks[len(tracks)-1].IcaoAddress != point.IcaoAddress {
-			tracks = append(tracks, &PlaybackTrack{IcaoAddress: point.IcaoAddress})
+	// Points come by aircraft, so each aircraft's points are one run
+	for start, end := 0, 0; start < len(points); start = end {
+		for end < len(points) && points[end].IcaoAddress == points[start].IcaoAddress {
+			end++
 		}
 
-		track := tracks[len(tracks)-1]
-		track.Points = append(track.Points, [6]float64{float64(point.Time.UnixMilli()), point.Longitude, point.Latitude, float64(point.FlightLevel), float64(point.Speed), float64(point.Heading)})
+		track := &PlaybackTrack{IcaoAddress: points[start].IcaoAddress}
+		tracks = append(tracks, track)
 
-		// The latest callsign; a blank one does not replace it
-		if point.Callsign != "" {
-			track.Callsign = point.Callsign
+		for _, point := range cleanPath(points[start:end]) {
+			track.Points = append(track.Points, [6]float64{float64(point.Time.UnixMilli()), point.Longitude, point.Latitude, float64(point.FlightLevel), float64(point.Speed), float64(point.Heading)})
+
+			// The latest callsign; a blank one does not replace it
+			if point.Callsign != "" {
+				track.Callsign = point.Callsign
+			}
 		}
 	}
 
