@@ -3,12 +3,18 @@ package upstream
 import (
 	"air-trail-backend/internal/model"
 	"air-trail-backend/internal/radar"
+	"math"
 
 	"github.com/paulmach/orb/geojson"
 )
 
 // Upstream places everything this radar sees 2.63 degrees (292 km) too far south (measured 2026-12-08).
 const misplacedRadar = "MNO"
+
+// Degrees. Plots of one radar can weave hundreds of metres around a straight flight, and the estimated heading
+// with them. The radar's own heading is twice as close to ADS-B, but a few are wrong, so it must be this near
+// the estimate (measured on 1,330 plots, 2026-12-11).
+const maxHeadingError = 15
 
 // Cat048 returns the aircraft the radars see.
 func (c *Client) Cat048() ([]model.Cat021, error) {
@@ -39,13 +45,18 @@ func (c *Client) parseCat048(feature *geojson.Feature) (model.Cat021, bool) {
 		Time:      track.PositionTime,
 		Latitude:  track.Latitude,
 		Longitude: track.Longitude,
+		Heading:   track.Heading,
 	})
 
 	if !ok || motion.Speed < minFlyingSpeed {
 		return track, false
 	}
 
+	// Not the radar's own speed: some are 60 kt off. Its own heading lags 13° behind in turns.
 	speed, heading := float32(motion.Speed), float32(motion.Heading)
+	if own := track.Heading; own != nil && !motion.Turning && math.Abs(math.Remainder(float64(*own)-motion.Heading, 360)) <= maxHeadingError {
+		heading = *own
+	}
 
 	track.SacSicName = &source
 	track.Speed = &speed

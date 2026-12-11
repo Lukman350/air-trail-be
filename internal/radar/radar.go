@@ -13,13 +13,23 @@ const (
 	// Slow radars need older plots to have this many, or the heading swings.
 	goodPlots = 5
 	minSpan   = 10 * time.Second
-	// A line through the plots of this long. Longer is smoother, but lags behind in turns.
-	window     = 25 * time.Second
-	maxPlotAge = 90 * time.Second
-	// The line's heading is that of the plots' mean time, in a turn often 10 s or more behind. A parabola
-	// tells how much it turned since. Correcting this many seconds of it, rather than all, keeps the heading
-	// steady on straight flights (measured on recorded plots, 2026-12-09).
-	turnLag = 10
+	// In a turn, a parabola through the plots of this long. Longer is smoother, but follows the turn later.
+	window = 30 * time.Second
+	// Plots further apart are too few to tell a turn from noise: Makassar sends one every 20 s.
+	maxTurnWindow = 40 * time.Second
+	// Degrees. When a radar's own heading changes less, the aircraft flies straight, however its plots weave
+	// (CEO99 near Kendari, 2026-12-11).
+	steadyHeading = 3
+	maxPlotAge    = 90 * time.Second
+	// As long as the aircraft flies straight. Far from a radar each plot is a km or more off, 20 s apart.
+	straightWindow = 3 * time.Minute
+	// How much better than a line a parabola must fit before it is a turn (the F of an F-test). Measured on
+	// 22,000 plots next to ADS-B, 2026-12-11: less bends straight flights, more is late in turns.
+	turnEvidence = 8
+	// The same for only the newest plots, in which noise looks like a turn more often
+	newTurnEvidence = 15
+	// Metres. Plots are rounded to 11 m, so a smaller error says nothing.
+	minPlotError = 15
 	// Faster than any airliner with a jet stream behind it, in knots, plus metres a plot may be off
 	maxSpeed = 1000
 	maxJump  = 3000
@@ -32,6 +42,8 @@ type Plot struct {
 	Time      time.Time
 	Latitude  float64
 	Longitude float64
+	// Heading is the radar's own, nil when it sends none.
+	Heading *float32
 }
 
 // Motion is an estimated position, speed in knots and heading in degrees.
@@ -40,6 +52,10 @@ type Motion struct {
 	Longitude float64
 	Speed     float64
 	Heading   float64
+	// Turning means the plots follow a curve.
+	Turning bool
+	// bend is how the curve turns: positive to the right, negative to the left.
+	bend float64
 }
 
 type key struct{ radar, address string }
@@ -78,7 +94,7 @@ func (t *Tracker) Add(radar, address string, plot Plot) (Motion, bool) {
 
 	plots = append(plots, plot)
 
-	for age := plot.Time.Sub(plots[0].Time); age > maxPlotAge || (age > window && len(plots) > goodPlots); age = plot.Time.Sub(plots[0].Time) {
+	for plot.Time.Sub(plots[0].Time) > straightWindow {
 		plots = plots[1:]
 	}
 
@@ -88,7 +104,60 @@ func (t *Tracker) Add(radar, address string, plot Plot) (Motion, bool) {
 		return Motion{}, false
 	}
 
-	return fit(plots), true
+	age := func(plots []Plot) time.Duration { return plot.Time.Sub(plots[0].Time) }
+
+	// The start of a turn hardly shows among minutes of straight flight
+	newest := newestOf(plots)
+	canTurn := age(newest) <= maxTurnWindow && !steady(newest)
+	_, curve, evidence := fit(newest)
+
+	// One plot that is off bends the end of the curve. Without the radar's own heading to confirm the turn,
+	// the plots before it must bend the same way.
+	if canTurn && plot.Heading == nil {
+		_, before, evidenceBefore := fit(newestOf(plots[:len(plots)-1]))
+		canTurn = evidenceBefore > turnEvidence && before.bend*curve.bend > 0
+	}
+	if canTurn && evidence > newTurnEvidence {
+		return curve, true
+	}
+
+	for {
+		for len(plots) <= goodPlots && age(plots) > maxPlotAge {
+			plots = plots[1:]
+		}
+		if len(plots) < minPlots {
+			return Motion{}, false
+		}
+
+		line, curve, evidence := fit(plots)
+		short := len(newestOf(plots)) == len(plots)
+
+		if evidence <= turnEvidence || short && !canTurn {
+			return line, true
+		}
+		if short {
+			return curve, true
+		}
+
+		plots = plots[1:]
+	}
+}
+
+// newestOf returns the last plots, as many as show a turn best.
+func newestOf(plots []Plot) []Plot {
+	last := plots[len(plots)-1]
+	for len(plots) > goodPlots && last.Time.Sub(plots[0].Time) > window {
+		plots = plots[1:]
+	}
+
+	return plots
+}
+
+// steady tells whether the radar's own heading stayed the same over the plots. False when it sends none.
+func steady(plots []Plot) bool {
+	first, last := plots[0].Heading, plots[len(plots)-1].Heading
+
+	return first != nil && last != nil && math.Abs(math.Remainder(float64(*last-*first), 360)) < steadyHeading
 }
 
 // jumped tells whether reaching the plot would need more than maxSpeed, beyond a few km of radar error.
@@ -114,122 +183,91 @@ func (t *Tracker) clean(now time.Time) {
 	}
 }
 
-// fit draws the best straight line through the plots (least squares).
-func fit(plots []Plot) Motion {
-	last := plots[len(plots)-1]
+// fit draws the best straight line and the best parabola through the plots (least squares), and returns the
+// motion at the last plot along each. The evidence tells how much better the parabola fits than noise would
+// let it; it is 0 for fewer than goodPlots, which are too few to tell.
+func fit(plots []Plot) (line, curve Motion, evidence float64) {
+	last, count := plots[len(plots)-1], float64(len(plots))
 	metersPerLongitude := metersPerDegree * math.Cos(last.Latitude*math.Pi/180)
-	count := float64(len(plots))
 
-	var meanTime, meanEast, meanNorth float64
-
-	// Seconds and metres from the last plot
-	relative := func(plot Plot) (seconds, east, north float64) {
-		return plot.Time.Sub(last.Time).Seconds(),
-			(plot.Longitude - last.Longitude) * metersPerLongitude,
-			(plot.Latitude - last.Latitude) * metersPerDegree
+	// Metres from the last plot
+	relative := func(plot Plot) (east, north float64) {
+		return (plot.Longitude - last.Longitude) * metersPerLongitude, (plot.Latitude - last.Latitude) * metersPerDegree
 	}
+
+	var meanTime, spread, skew float64
 
 	for _, plot := range plots {
-		seconds, east, north := relative(plot)
-		meanTime += seconds / count
-		meanEast += east / count
-		meanNorth += north / count
+		meanTime += plot.Time.Sub(last.Time).Seconds() / count
 	}
 
-	var spread, speedEast, speedNorth float64
+	// Seconds from the mean time
+	when := func(plot Plot) float64 { return plot.Time.Sub(last.Time).Seconds() - meanTime }
 
 	for _, plot := range plots {
-		seconds, east, north := relative(plot)
-		spread += (seconds - meanTime) * (seconds - meanTime)
-		speedEast += (seconds - meanTime) * (east - meanEast)
-		speedNorth += (seconds - meanTime) * (north - meanNorth)
+		seconds := when(plot)
+		spread += seconds * seconds
+		skew += seconds * seconds * seconds
 	}
 
-	speedEast /= spread
-	speedNorth /= spread
+	// The line is mean + speed·t. The parabola adds bend·shape(t), which is independent of the other two, so
+	// each can be fitted on its own.
+	shape := func(seconds float64) float64 { return seconds*seconds - skew/spread*seconds - spread/count }
 
-	return Motion{
-		Latitude:  last.Latitude + (meanNorth-speedNorth*meanTime)/metersPerDegree,
-		Longitude: last.Longitude + (meanEast-speedEast*meanTime)/metersPerLongitude,
-		Speed:     math.Hypot(speedEast, speedNorth) / metersPerKnot,
-		Heading:   math.Mod(math.Atan2(speedEast, speedNorth)*180/math.Pi+confirmedTurn(plots)+720, 360),
-	}
-}
-
-// confirmedTurn is the smallest turn of the parabolas through the plots without the last none, one
-// and two plots, and 0 when they disagree. A parabola's end follows one plot that is off, and on its
-// own swung a landing's heading 40° (J992G, 2026-12-09).
-func confirmedTurn(plots []Plot) float64 {
-	smallest := 0.0
-
-	for drop := range 3 {
-		// Three plots always fit a parabola exactly, so it needs more
-		if len(plots)-drop <= minPlots {
-			return 0
-		}
-
-		turn := parabolaTurn(plots[:len(plots)-drop])
-
-		if drop > 0 && turn*smallest <= 0 {
-			return 0
-		}
-
-		if drop == 0 || math.Abs(turn) < math.Abs(smallest) {
-			smallest = turn
-		}
-	}
-
-	return smallest
-}
-
-// parabolaTurn fits east and north as a + bt + ct² (least squares), and returns the degrees
-// turned in the turnLag seconds before the last plot.
-func parabolaTurn(plots []Plot) float64 {
-	last := plots[len(plots)-1]
-	metersPerLongitude := metersPerDegree * math.Cos(last.Latitude*math.Pi/180)
-	// Sums of time to the power 0 to 4, and of east and north times time to the power 0 to 2
-	var powers [5]float64
-	var eastPowers, northPowers [3]float64
+	var shapeSpread float64
+	var east, north struct{ mean, speed, bend float64 }
 
 	for _, plot := range plots {
-		seconds := plot.Time.Sub(last.Time).Seconds()
-		east := (plot.Longitude - last.Longitude) * metersPerLongitude
-		north := (plot.Latitude - last.Latitude) * metersPerDegree
-		power := 1.0
+		seconds := when(plot)
+		e, n := relative(plot)
+		shapeSpread += shape(seconds) * shape(seconds)
+		east.mean += e / count
+		north.mean += n / count
+		east.speed += e * seconds / spread
+		north.speed += n * seconds / spread
+		east.bend += e * shape(seconds)
+		north.bend += n * shape(seconds)
+	}
 
-		for k := range powers {
-			powers[k] += power
-			if k < 3 {
-				eastPowers[k] += east * power
-				northPowers[k] += north * power
-			}
-			power *= seconds
+	now := when(last)
+	speed := math.Hypot(east.speed, north.speed) / metersPerKnot
+	motion := func(east, north, speedEast, speedNorth float64) Motion {
+		return Motion{
+			Latitude:  last.Latitude + north/metersPerDegree,
+			Longitude: last.Longitude + east/metersPerLongitude,
+			// The line's, also for the parabola: the speed at its end swings with every plot
+			Speed:   speed,
+			Heading: math.Mod(math.Atan2(speedEast, speedNorth)*180/math.Pi+360, 360),
 		}
 	}
 
-	det := func(m [3][3]float64) float64 {
-		return m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1]) - m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0]) + m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0])
-	}
-	matrix := [3][3]float64{{powers[0], powers[1], powers[2]}, {powers[1], powers[2], powers[3]}, {powers[2], powers[3], powers[4]}}
-	whole := det(matrix)
+	line = motion(east.mean+east.speed*now, north.mean+north.speed*now, east.speed, north.speed)
 
-	if math.Abs(whole) < 1e-9 {
-		return 0
+	if len(plots) < goodPlots {
+		return line, line, 0
 	}
 
-	// Cramer's rule for b and c, so the speed at time t is b + 2ct
-	solve := func(sums [3]float64) (b, c float64) {
-		withB, withC := matrix, matrix
-		for row := range 3 {
-			withB[row][1], withC[row][2] = sums[row], sums[row]
-		}
-		return det(withB) / whole, det(withC) / whole
+	var lineError float64
+
+	for _, plot := range plots {
+		seconds := when(plot)
+		e, n := relative(plot)
+		lineError += math.Pow(e-east.mean-east.speed*seconds, 2) + math.Pow(n-north.mean-north.speed*seconds, 2)
 	}
 
-	eastB, eastC := solve(eastPowers)
-	northB, northC := solve(northPowers)
-	now := math.Atan2(eastB, northB)
-	before := math.Atan2(eastB-2*eastC*turnLag, northB-2*northC*turnLag)
+	gain := (east.bend*east.bend + north.bend*north.bend) / shapeSpread
+	noise := math.Max(lineError-gain, 0)/(2*count-6) + minPlotError*minPlotError
 
-	return math.Remainder(now-before, 2*math.Pi) * 180 / math.Pi
+	east.bend /= shapeSpread
+	north.bend /= shapeSpread
+	slope := 2*now - skew/spread
+
+	curve = motion(
+		east.mean+east.speed*now+east.bend*shape(now), north.mean+north.speed*now+north.bend*shape(now),
+		east.speed+east.bend*slope, north.speed+north.bend*slope,
+	)
+	curve.Turning = true
+	curve.bend = east.bend*north.speed - north.bend*east.speed
+
+	return line, curve, gain / 2 / noise
 }
