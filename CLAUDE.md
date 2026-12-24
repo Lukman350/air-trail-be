@@ -59,6 +59,7 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `GET /tracks?icao=` | Path of the latest flight from `track_points`: `[[longitude, latitude, flightLevel, unixMs], ...]` |
 | `GET /playback?from=&to=&icao=` | Stored points in a range of unix ms, at most 15 minutes, of every aircraft or only `icao`: `[{icaoAddress, callsign, registration, aircraftType, points: [[unixMs, longitude, latitude, flightLevel, speed, heading], ...]}]` |
 | `GET /flights?callsign=` | Stored flights with this ICAO callsign in the last 7 days, newest first: `[{icaoAddress, callsign, registration, aircraftType, from, to}]` in unix ms. Split with `flightpath.FlightStarts`. There is no index on callsign, so it reads all points of those days |
+| `GET /flights?icao=` | The same for one aircraft, but every stored flight (90 days), each with its own callsign. Uses the primary key |
 | `GET /airports` | `airports_data` table |
 | `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
 | `GET /:callsign/aftn` | `BASE_URL_NODE/aftn/{callsign}`; 404 when there is no data |

@@ -64,10 +64,11 @@ func (h handlers) playback(ctx *gin.Context) {
 }
 
 type FlightsQueryParams struct {
-	Callsign string `form:"callsign" binding:"required"`
+	Callsign string `form:"callsign" binding:"required_without=Icao"`
+	Icao     string `form:"icao"`
 }
 
-// flights returns the stored flights with a callsign in the last days, newest first, for playback.
+// flights returns the stored flights with a callsign in the last days, or all of one aircraft, newest first, for playback.
 func (h handlers) flights(ctx *gin.Context) {
 	var params FlightsQueryParams
 
@@ -76,7 +77,12 @@ func (h handlers) flights(ctx *gin.Context) {
 		return
 	}
 
-	flights, err := h.Flights.Search(params.Callsign)
+	search, term := h.Flights.Search, params.Callsign
+	if params.Icao != "" {
+		search, term = h.Flights.OfAircraft, params.Icao
+	}
+
+	flights, err := search(term)
 
 	if err != nil {
 		message(ctx, http.StatusInternalServerError, err.Error())

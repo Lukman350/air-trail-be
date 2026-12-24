@@ -3,6 +3,7 @@ package service
 import (
 	"air-trail-backend/internal/flightpath"
 	"air-trail-backend/internal/model"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -11,8 +12,9 @@ import (
 // There is no index on callsign, so the search reads every point of these days
 const flightSearchDays = 7
 
-type pointsByCallsign interface {
+type flightPoints interface {
 	ByCallsign(callsign string, since time.Time) ([]model.TrackPoint, error)
+	ForAircraftSince(icaoAddress string, since time.Time) ([]model.TrackPoint, error)
 }
 
 type FlightSummary struct {
@@ -24,13 +26,13 @@ type FlightSummary struct {
 	To           int64   `json:"to"`   // unix ms of the last point
 }
 
-// Flights finds stored flights by callsign, for playback.
+// Flights finds stored flights by callsign or by aircraft, for playback.
 type Flights struct {
-	points   pointsByCallsign
+	points   flightPoints
 	aircraft AircraftLookup
 }
 
-func NewFlights(points pointsByCallsign, aircraft AircraftLookup) *Flights {
+func NewFlights(points flightPoints, aircraft AircraftLookup) *Flights {
 	return &Flights{points, aircraft}
 }
 
@@ -43,9 +45,27 @@ func (f *Flights) Search(callsign string) ([]*FlightSummary, error) {
 		return nil, err
 	}
 
+	return f.summarize(points)
+}
+
+// OfAircraft returns every stored flight of an aircraft, newest first.
+func (f *Flights) OfAircraft(icaoAddress string) ([]*FlightSummary, error) {
+	points, err := f.points.ForAircraftSince(strings.ToLower(strings.TrimSpace(icaoAddress)), time.Now().Add(-pathRetention))
+
+	if err != nil {
+		return nil, err
+	}
+
+	flights, err := f.summarize(points)
+
+	// Seen only once, there is nothing to play back
+	return slices.DeleteFunc(flights, func(flight *FlightSummary) bool { return flight.From == flight.To }), err
+}
+
+// summarize splits points into flights, newest first. Points come by aircraft and then by time.
+func (f *Flights) summarize(points []model.TrackPoint) ([]*FlightSummary, error) {
 	flights := []*FlightSummary{}
 
-	// Points come by aircraft, so each aircraft's points are one run
 	for start := 0; start < len(points); {
 		end := start
 		for end < len(points) && points[end].IcaoAddress == points[start].IcaoAddress {
@@ -56,16 +76,24 @@ func (f *Flights) Search(callsign string) ([]*FlightSummary, error) {
 		path := make([]flightpath.Point, len(run))
 		for i, point := range run {
 			path[i] = point.PathPoint()
+			// Some reports leave the callsign out; a change during a flight must still show
+			if i > 0 && path[i].Callsign == "" && !flightpath.IsNewFlight(path[i-1], path[i]) {
+				path[i].Callsign = path[i-1].Callsign
+			}
 		}
 
 		starts := append(flightpath.FlightStarts(path), len(run))
 		for i := 0; i+1 < len(starts); i++ {
-			flights = append(flights, &FlightSummary{
-				IcaoAddress: run[0].IcaoAddress,
-				Callsign:    callsign,
-				From:        run[starts[i]].Time.UnixMilli(),
-				To:          run[starts[i+1]-1].Time.UnixMilli(),
-			})
+			flight := run[starts[i]:starts[i+1]]
+			summary := &FlightSummary{
+				IcaoAddress: flight[0].IcaoAddress,
+				From:        flight[0].Time.UnixMilli(),
+				To:          flight[len(flight)-1].Time.UnixMilli(),
+			}
+			if named := slices.IndexFunc(flight, func(point model.TrackPoint) bool { return point.Callsign != "" }); named >= 0 {
+				summary.Callsign = flight[named].Callsign
+			}
+			flights = append(flights, summary)
 		}
 
 		start = end
