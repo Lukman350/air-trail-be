@@ -121,11 +121,13 @@ func (t *Tracking) follow(feed TrackFeed) {
 func (t *Tracking) publish() {
 	stored := make(map[string]flightpath.Point)
 	parked := make(map[string]*parking)
+	maneuvers := maneuvers{}
 
 	for {
 		tracks := t.live.snapshot()
 		t.addAircraft(tracks)
-		t.storePathPoints(tracks, stored, parked)
+		maneuvers.add(t.storePathPoints(tracks, stored, parked))
+		maneuvers.mark(tracks, time.Now())
 
 		t.latest.Store(&tracks)
 
@@ -194,9 +196,9 @@ func (t *Tracking) addAircraft(tracks []model.Cat021) {
 	}
 }
 
-// storePathPoints saves the positions that matter for a path and marks them for the clients.
+// storePathPoints saves the positions that matter for a path, marks them for the clients and returns them.
 // stored holds the last saved point per aircraft, parked where it stands.
-func (t *Tracking) storePathPoints(tracks []model.Cat021, stored map[string]flightpath.Point, parked map[string]*parking) {
+func (t *Tracking) storePathPoints(tracks []model.Cat021, stored map[string]flightpath.Point, parked map[string]*parking) []model.TrackPoint {
 	var points []model.TrackPoint
 	current := make(map[int]model.TrackPoint)
 	live := make(map[string]bool, len(tracks))
@@ -241,7 +243,7 @@ func (t *Tracking) storePathPoints(tracks []model.Cat021, stored map[string]flig
 
 	if err := t.points.Save(points); err != nil {
 		log.Printf("Saving track points failed: %v", err)
-		return
+		return nil
 	}
 
 	for _, point := range points {
@@ -250,6 +252,8 @@ func (t *Tracking) storePathPoints(tracks []model.Cat021, stored map[string]flig
 	for i, point := range current {
 		tracks[i].PathTimeMs = point.Time.UnixMilli()
 	}
+
+	return points
 }
 
 func (t *Tracking) deleteOldPathPoints() {

@@ -33,6 +33,7 @@ type Cat021 struct {
 	Longitude       float64     `json:"longitude"`
 	OnGround        bool        `json:"onGround,omitempty"`   // only known from the ground radar
 	Vehicle         bool        `json:"vehicle,omitempty"`    // an airport vehicle
+	Maneuver        string      `json:"maneuver,omitempty"`   // "holding" or "goAround", set when sending
 	PositionTime    time.Time   `json:"-"`                    // when upstream measured the position
 	PositionAgeMs   int64       `json:"positionAgeMs"`        // set when sending
 	PathTimeMs      int64       `json:"pathTimeMs,omitempty"` // set when this position is stored as a path point
