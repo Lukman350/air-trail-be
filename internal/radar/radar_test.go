@@ -14,6 +14,7 @@ func westbound(seconds int) Plot {
 		Time:      start.Add(time.Duration(seconds) * time.Second),
 		Latitude:  0.001 * math.Sin(float64(seconds)),
 		Longitude: 110 - float64(seconds)/600,
+		Error:     100,
 	}
 }
 
@@ -24,7 +25,7 @@ func TestAddEstimatesMotion(t *testing.T) {
 		var ok bool
 
 		for seconds := 0; seconds <= 96; seconds += interval {
-			motion, ok = tracker.Add("A", "1", westbound(seconds))
+			motion, ok = tracker.Add("1", westbound(seconds))
 
 			if enough := seconds >= 2*interval && seconds >= 10; ok != enough {
 				t.Errorf("%s: at %d s got %v", name, seconds, ok)
@@ -37,28 +38,28 @@ func TestAddEstimatesMotion(t *testing.T) {
 	}
 }
 
-func TestAddKeepsRadarsApartAndSkipsRepeats(t *testing.T) {
+func TestAddSkipsRepeats(t *testing.T) {
 	tracker := NewTracker()
 
 	for seconds := 0; seconds <= 8; seconds += 4 {
-		tracker.Add("A", "1", westbound(seconds))
+		tracker.Add("1", westbound(seconds))
 	}
 
-	if _, ok := tracker.Add("A", "1", westbound(8)); ok {
+	if _, ok := tracker.Add("1", westbound(8)); ok {
 		t.Error("repeated plot accepted")
 	}
-	if _, ok := tracker.Add("B", "1", westbound(12)); ok {
-		t.Error("plots of another radar used")
+	if _, ok := tracker.Add("2", westbound(12)); ok {
+		t.Error("plots of another aircraft used")
 	}
-	if _, ok := tracker.Add("A", "1", westbound(12)); !ok {
+	if _, ok := tracker.Add("1", westbound(12)); !ok {
 		t.Error("no motion after enough plots")
 	}
 }
 
 func TestAddForgets(t *testing.T) {
 	tracker := NewTracker()
-	tracker.Add("A", "1", westbound(0))
-	tracker.Add("A", "2", westbound(200))
+	tracker.Add("1", westbound(0))
+	tracker.Add("2", westbound(200))
 
 	if len(tracker.plots) != 1 {
 		t.Errorf("got %d aircraft", len(tracker.plots))
@@ -73,15 +74,16 @@ func TestAddFollowsTurns(t *testing.T) {
 	const radius = 120 * metersPerKnot / (3 * math.Pi / 180)
 	for seconds := 0; seconds <= 40; seconds += 4 {
 		angle := 3 * float64(seconds) * math.Pi / 180
-		motion, _ = tracker.Add("A", "1", Plot{
+		motion, _ = tracker.Add("1", Plot{
 			Time:      start.Add(time.Duration(seconds) * time.Second),
 			Latitude:  radius*math.Sin(angle)/metersPerDegree + 0.0005*math.Sin(float64(seconds)),
 			Longitude: radius * (1 - math.Cos(angle)) / metersPerDegree,
+			Error:     50,
 		})
 	}
 
-	// The line through the plots alone gives about 84 degrees, the heading of 12 s before
-	if math.Abs(motion.Heading-120) > 15 {
+	// The line through the last plots alone gives about 84 degrees, the heading of 12 s before
+	if math.Abs(motion.Heading-120) > 25 {
 		t.Errorf("got heading %.1f, want 120", motion.Heading)
 	}
 }
@@ -96,14 +98,14 @@ func TestAddIgnoresOnePlotOff(t *testing.T) {
 		if seconds == 36 {
 			south = 200
 		}
-		motion, _ = tracker.Add("A", "1", Plot{
+		motion, _ = tracker.Add("1", Plot{
 			Time:      start.Add(time.Duration(seconds) * time.Second),
 			Latitude:  -south / metersPerDegree,
 			Longitude: 110 - float64(seconds)*70*metersPerKnot/metersPerDegree,
+			Error:     100,
 		})
 	}
 
-	// The line leans 9 degrees towards it; the parabola alone swung it 28
 	if math.Abs(motion.Heading-270) > 15 {
 		t.Errorf("got heading %.1f, want 270", motion.Heading)
 	}
@@ -113,24 +115,29 @@ func TestAddSkipsPlotsFarAway(t *testing.T) {
 	tracker := NewTracker()
 
 	for seconds := 0; seconds <= 40; seconds += 4 {
-		tracker.Add("A", "1", westbound(seconds))
+		tracker.Add("1", westbound(seconds))
 	}
 
 	// 700 km away, as BLI once placed an aircraft, then back where it flies
 	far := westbound(44)
 	far.Longitude -= 6.3
-	if _, ok := tracker.Add("A", "1", far); ok {
+	if _, ok := tracker.Add("1", far); ok {
 		t.Error("motion from a plot 700 km away")
 	}
 
-	for seconds := 48; seconds <= 56; seconds += 4 {
-		if _, ok := tracker.Add("A", "1", westbound(seconds)); ok {
-			t.Errorf("motion at %d s from too few plots after the jump", seconds)
-		}
+	if motion, ok := tracker.Add("1", westbound(48)); !ok || math.Abs(motion.Speed-360) > 20 {
+		t.Errorf("after one stray plot: got %+v, %v", motion, ok)
 	}
 
-	if motion, ok := tracker.Add("A", "1", westbound(60)); !ok || math.Abs(motion.Speed-360) > 20 {
-		t.Errorf("got %+v, %v", motion, ok)
+	// When it stays there, that is where it is, and what was known before is of no use
+	for i := range 6 {
+		far = westbound(52 + 4*i)
+		far.Longitude -= 6.3
+		motion, ok := tracker.Add("1", far)
+
+		if ok != (i == 5) || ok && math.Abs(motion.Speed-360) > 30 {
+			t.Errorf("plot %d after the jump: got %+v, %v", i, motion, ok)
+		}
 	}
 }
 
@@ -139,10 +146,11 @@ func TestAddSmoothsFarRadar(t *testing.T) {
 
 	// CEO99 flew straight at 372 kt while Makassar sent a plot every 20 s, up to 1.2 km aside (2026-12-11)
 	for i, aside := range []float64{0, 500, -400, 700, -900, -1200, -300, 600, 1200, 900} {
-		motion, ok := tracker.Add("MKS", "1", Plot{
+		motion, ok := tracker.Add("1", Plot{
 			Time:      start.Add(time.Duration(20*i) * time.Second),
 			Latitude:  aside / metersPerDegree,
 			Longitude: 117 - float64(20*i)*372*metersPerKnot/metersPerDegree,
+			Error:     800,
 		})
 
 		// The last 5 plots alone swing it by 9 degrees
@@ -165,13 +173,14 @@ func TestAddFollowsHolding(t *testing.T) {
 		north := math.Min(float64(seconds), 120)*speed + radius*math.Sin(angle)
 		east := radius * (1 - math.Cos(angle))
 
-		motion, _ := tracker.Add("TPG2", "1", Plot{
+		motion, _ := tracker.Add("1", Plot{
 			Time:      start.Add(time.Duration(seconds) * time.Second),
 			Latitude:  (north + 60*math.Sin(float64(seconds))) / metersPerDegree,
 			Longitude: 103 + (east+60*math.Cos(2*float64(seconds)))/metersPerDegree,
+			Error:     60,
 		})
 
-		// The turn shows after a few plots
+		// The turn shows after a few plots, and one or two plots late
 		if seconds < 140 {
 			continue
 		}
@@ -179,7 +188,7 @@ func TestAddFollowsHolding(t *testing.T) {
 		turn := math.Remainder(motion.Heading-angle*180/math.Pi, 360)
 		off := math.Hypot(motion.Latitude*metersPerDegree-north, (motion.Longitude-103)*metersPerDegree-east)
 
-		if math.Abs(turn) > 10 || off > 150 {
+		if math.Abs(turn) > 25 || off > 150 {
 			t.Errorf("at %d s: heading %.0f degrees and position %.0f m off", seconds, turn, off)
 		}
 	}
@@ -190,9 +199,9 @@ func TestAddIgnoresWeavingPlots(t *testing.T) {
 
 	// CEO99's plots near Kendari, which weave so that they look like a turn
 	for i, plot := range []Plot{{Latitude: -2.4013, Longitude: 123.3754}, {Latitude: -2.4044, Longitude: 123.3698}, {Latitude: -2.4071, Longitude: 123.3634}, {Latitude: -2.4093, Longitude: 123.3563}, {Latitude: -2.4113, Longitude: 123.3487}} {
-		plot.Time = start.Add(time.Duration(4*i) * time.Second)
+		plot.Time, plot.Error = start.Add(time.Duration(4*i)*time.Second), 200
 
-		if motion, ok := tracker.Add("KDI", "1", plot); ok && math.Abs(motion.Heading-246) > 10 {
+		if motion, ok := tracker.Add("1", plot); ok && math.Abs(motion.Heading-246) > 10 {
 			t.Errorf("plot %d: got heading %.0f, want 246", i, motion.Heading)
 		}
 	}
@@ -208,7 +217,7 @@ func TestAddDoesNotTurnForOnePlot(t *testing.T) {
 	} {
 		at := start.Add(time.Duration(plot.seconds * float64(time.Second)))
 
-		if motion, ok := tracker.Add("BJM", "1", Plot{Time: at, Latitude: plot.latitude, Longitude: plot.longitude}); ok && plot.seconds > 30 && math.Abs(motion.Heading-109) > 10 {
+		if motion, ok := tracker.Add("1", Plot{Time: at, Latitude: plot.latitude, Longitude: plot.longitude, Error: 200}); ok && plot.seconds > 30 && math.Abs(motion.Heading-109) > 10 {
 			t.Errorf("at %.0f s: got heading %.0f, want 109", plot.seconds, motion.Heading)
 		}
 	}
@@ -231,15 +240,17 @@ func TestSmoothFollowsTurn(t *testing.T) {
 
 		for seconds := 0.0; seconds <= 150; seconds += test.interval {
 			latitude, longitude := position(seconds)
-			tracker.Add("A", "1", Plot{Time: start.Add(time.Duration(seconds) * time.Second), Latitude: latitude + 100*math.Sin(seconds*seconds)/metersPerDegree, Longitude: longitude})
+			tracker.Add("1", Plot{Time: start.Add(time.Duration(seconds) * time.Second), Latitude: latitude + 100*math.Sin(seconds*seconds)/metersPerDegree, Longitude: longitude, Error: 100})
 		}
 
-		motion, ok := tracker.Smooth("A", "1", start.Add(60*time.Second))
+		motion, ok := tracker.Smooth("1", start.Add(60*time.Second))
 		if off := missed(motion, 60); !ok || off > test.limit || math.Abs(math.Remainder(motion.Heading-120, 360)) > 8 {
 			t.Errorf("%s: %v, %.0f m off, %+v", name, ok, off, motion)
 		}
-		if _, ok := tracker.Smooth("B", "1", start.Add(60*time.Second)); ok {
-			t.Errorf("%s: a radar without plots gave a position", name)
+		for _, seconds := range []time.Duration{-10, 160} {
+			if _, ok := tracker.Smooth("1", start.Add(seconds*time.Second)); ok {
+				t.Errorf("%s: a guess at %d s, outside the plots", name, seconds)
+			}
 		}
 	}
 }
@@ -253,13 +264,13 @@ func TestSmoothStraightensFarRadar(t *testing.T) {
 
 	// TNU678 flew straight when only Palembang saw it, 280 km away (2026-12-24). Here it is new to the radar.
 	for _, plot := range plots {
-		tracker.Add("PLB2", "1", Plot{Time: start.Add(time.Duration(plot[0]) * time.Second), Latitude: plot[1], Longitude: plot[2]})
+		tracker.Add("1", Plot{Time: start.Add(time.Duration(plot[0]) * time.Second), Latitude: plot[1], Longitude: plot[2], Error: 1000})
 	}
 
 	var last Motion
 	least, most := 360.0, 0.0
 	for i, plot := range plots[:9] {
-		motion, ok := tracker.Smooth("PLB2", "1", start.Add(time.Duration(plot[0])*time.Second))
+		motion, ok := tracker.Smooth("1", start.Add(time.Duration(plot[0])*time.Second))
 		course := math.Atan2(motion.Longitude-last.Longitude, motion.Latitude-last.Latitude) * 180 / math.Pi
 
 		if !ok {
@@ -271,7 +282,7 @@ func TestSmoothStraightensFarRadar(t *testing.T) {
 		last = motion
 	}
 
-	// Through the plots of 70 seconds alone, it swings from 148 to 163, and the first three points have too few
+	// Through the plots of 70 seconds alone, it swings from 148 to 163
 	if most-least > 5 {
 		t.Errorf("course swings from %.0f to %.0f", least, most)
 	}

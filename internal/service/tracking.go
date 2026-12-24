@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/paulmach/orb"
 )
 
 const publishInterval = 5 * time.Second
@@ -54,7 +53,7 @@ type PathStore interface {
 
 // RadarSmoother gives a better position for an earlier radar track, once later plots are known.
 type RadarSmoother interface {
-	SmoothRadar(radarName, icaoAddress string, at time.Time) (radar.Motion, bool)
+	SmoothRadar(icaoAddress string, at time.Time) (radar.Motion, bool)
 }
 
 // RouteLookup finds where callsigns usually fly.
@@ -84,7 +83,7 @@ func NewTracking(feeds []TrackFeed, aircraft AircraftLookup, points PathStore, r
 		points:   points,
 		radar:    radar,
 		routes:   routes,
-		live:     trackStore{tracks: make(map[string]model.Cat021), groundUpdates: make(map[string]time.Time), headings: asmgcs.Headings{}, radarOffsets: make(map[string]map[string]orb.Point), courses: make(map[string]course)},
+		live:     trackStore{tracks: make(map[string]model.Cat021), groundUpdates: make(map[string]time.Time), headings: asmgcs.Headings{}},
 		hub:      hub.New[*websocket.PreparedMessage](),
 	}
 }
@@ -336,7 +335,7 @@ func (t *Tracking) smoothRadarPoints(tracks []model.Cat021, now time.Time, delay
 	var waiting []model.Cat021
 
 	for _, track := range tracks {
-		if track.PathTimeMs == 0 || track.RadarOffset == nil {
+		if track.PathTimeMs == 0 || textOf(track.AsterixType) != "Cat048" {
 			continue
 		}
 		if now.Sub(track.PositionTime) < delay {
@@ -344,14 +343,14 @@ func (t *Tracking) smoothRadarPoints(tracks []model.Cat021, now time.Time, delay
 			continue
 		}
 
-		motion, ok := t.radar.SmoothRadar(textOf(track.SacSicName), *track.IcaoAddress, track.PositionTime)
+		motion, ok := t.radar.SmoothRadar(*track.IcaoAddress, track.PositionTime)
 		if !ok {
 			continue
 		}
 
 		point := track.TrackPoint()
-		point.Longitude = motion.Longitude + track.RadarOffset[0]
-		point.Latitude = motion.Latitude + track.RadarOffset[1]
+		point.Longitude = motion.Longitude
+		point.Latitude = motion.Latitude
 		point.Heading = float32(motion.Heading)
 		points = append(points, point)
 	}

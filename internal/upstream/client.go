@@ -17,6 +17,7 @@ type Client struct {
 	// Each gets the plots of one feed only
 	adsbTracker  *radar.Tracker
 	radarTracker *radar.Tracker
+	calibration  *radar.Calibration
 }
 
 func New(cfg config.UpstreamConfig) *Client {
@@ -25,6 +26,7 @@ func New(cfg config.UpstreamConfig) *Client {
 		http:         &http.Client{Timeout: 30 * time.Second},
 		adsbTracker:  radar.NewTracker(),
 		radarTracker: radar.NewTracker(),
+		calibration:  radar.NewCalibration(),
 	}
 }
 
