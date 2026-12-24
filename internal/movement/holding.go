@@ -13,13 +13,23 @@ const (
 	fullLap = 340
 	// Metres from where the lap began. An aircraft that leaves the holding is further away within a minute or two.
 	holdingRadius = 8_000
+	// Up high two thirds of a lap is enough while the second turn goes on: airliners do not circle there for another
+	// reason. Lower down it may be the way to a runway. The far end of the lap is further from where it began.
+	partLap         = 240
+	partLapRadius   = 15_000
+	minPartLapLevel = 100
+	// An aircraft that climbs this many flight levels on the way is departing
+	maxHoldingClimb = 10
+	// Degrees in the last minute. Less means that the turn is over, perhaps because the aircraft left.
+	minCurrentTurn = 30
 	// Below this flight level, circling is flying circuits around an airfield
 	minHoldingLevel = 30
 	// An aircraft cannot turn faster than about 3 degrees a second; heading errors do
 	maxTurnRate = 5
 )
 
-// IsHolding tells whether an aircraft just flew a whole lap and is back near where it began. Points are oldest first.
+// IsHolding tells whether an aircraft just flew a whole lap and is back near where it began, or up high most of a lap.
+// Points are oldest first.
 func IsHolding(points []model.TrackPoint) bool {
 	if len(points) == 0 {
 		return false
@@ -30,7 +40,7 @@ func IsHolding(points []model.TrackPoint) bool {
 		return false
 	}
 
-	turned := 0.0
+	turned, isTurning := 0.0, false
 	for i := len(points) - 1; i > 0; i-- {
 		point, next := points[i-1], points[i]
 		if last.Time.Sub(point.Time) > HoldingWindow || point.FlightLevel < minHoldingLevel {
@@ -43,8 +53,15 @@ func IsHolding(points []model.TrackPoint) bool {
 			return false
 		}
 		turned += turn
+		if math.Abs(turned) >= minCurrentTurn && last.Time.Sub(point.Time) <= time.Minute {
+			isTurning = true
+		}
 
 		if math.Abs(turned) >= fullLap && distance(point, last) <= holdingRadius {
+			return true
+		}
+		if isTurning && math.Abs(turned) >= partLap && last.FlightLevel >= minPartLapLevel &&
+			last.FlightLevel-point.FlightLevel < maxHoldingClimb && distance(point, last) <= partLapRadius {
 			return true
 		}
 	}

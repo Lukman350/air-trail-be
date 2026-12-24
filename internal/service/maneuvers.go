@@ -25,6 +25,8 @@ type recentPath struct {
 type maneuvers map[string]*recentPath
 
 func (m maneuvers) add(points []model.TrackPoint) {
+	changed := make(map[*recentPath]bool)
+
 	for _, point := range points {
 		path := m[point.IcaoAddress]
 		if path == nil {
@@ -40,21 +42,22 @@ func (m maneuvers) add(points []model.TrackPoint) {
 		if movement.IsHolding(path.points) {
 			path.holding = point.Time
 		}
+		changed[path] = true
+	}
 
+	// Once per aircraft, because it is slow
+	for path := range changed {
 		path.goAround = time.Time{}
-		if found := movement.Find(path.points, point.Time); len(found) > 0 && found[len(found)-1].Kind == movement.GoAround {
+		if found := movement.Find(path.points, path.points[len(path.points)-1].Time); len(found) > 0 && found[len(found)-1].Kind == movement.GoAround {
 			path.goAround = found[len(found)-1].Time
 		}
 	}
 }
 
-// mark sets the maneuver of each track, and forgets the aircraft that are gone.
+// mark sets the maneuver of each track, and forgets aircraft without recent points. Not those without a track:
+// after a restart the points are there before the tracks.
 func (m maneuvers) mark(tracks []model.Cat021, now time.Time) {
-	live := make(map[string]bool, len(tracks))
-
 	for i, track := range tracks {
-		live[*track.IcaoAddress] = true
-
 		if path := m[*track.IcaoAddress]; path == nil {
 			continue
 		} else if now.Sub(path.goAround) < goAroundShown {
@@ -64,5 +67,7 @@ func (m maneuvers) mark(tracks []model.Cat021, now time.Time) {
 		}
 	}
 
-	maps.DeleteFunc(m, func(address string, _ *recentPath) bool { return !live[address] })
+	maps.DeleteFunc(m, func(_ string, path *recentPath) bool {
+		return now.Sub(path.points[len(path.points)-1].Time) > maneuverWindow
+	})
 }

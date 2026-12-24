@@ -75,8 +75,9 @@ func TestAirportStats(t *testing.T) {
 }
 
 func TestManeuversMarkGoAround(t *testing.T) {
-	marks := maneuvers{}
-	marks.add(approach("8a0002", at(11, 30), false))
+	// As after a restart: the points are stored, and the first batch has no aircraft yet
+	marks := NewTracking(nil, nil, &savedPoints{recent: approach("8a0002", at(11, 30), false)}, nil).recentManeuvers(at(11, 33))
+	marks.mark(nil, at(11, 33))
 	tracks := []model.Cat021{{IcaoAddress: text("8a0002")}, {IcaoAddress: text("8a0003")}}
 
 	marks.mark(tracks, at(11, 33))
@@ -90,7 +91,7 @@ func TestManeuversMarkGoAround(t *testing.T) {
 		t.Error("still marked after 18 minutes")
 	}
 
-	if marks.mark(nil, at(11, 51)); len(marks) != 0 {
+	if marks.mark(nil, at(12, 0)); len(marks) != 0 {
 		t.Error("a gone aircraft is kept")
 	}
 }

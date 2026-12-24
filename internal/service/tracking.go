@@ -46,6 +46,7 @@ type PathStore interface {
 	Move(points []model.TrackPoint) error
 	DeleteBefore(limit time.Time) (int64, error)
 	LastHeadings(since time.Time, minSpeed float32) (map[string]float32, error)
+	Between(from, to time.Time, icaoAddress string) ([]model.TrackPoint, error)
 }
 
 // RadarSmoother gives a better position for an earlier radar track, once later plots are known.
@@ -160,7 +161,7 @@ func (t *Tracking) follow(feed TrackFeed) {
 func (t *Tracking) publish() {
 	stored := make(map[string]flightpath.Point)
 	parked := make(map[string]*parking)
-	maneuvers := maneuvers{}
+	maneuvers := t.recentManeuvers(time.Now())
 	proximity := proximity.NewWatch()
 	var unsmoothed []model.Cat021
 
@@ -182,6 +183,19 @@ func (t *Tracking) publish() {
 
 		t.publishGround(time.Now().Add(publishInterval))
 	}
+}
+
+// recentManeuvers reads the latest path points, so that a restart does not hide who is holding.
+func (t *Tracking) recentManeuvers(now time.Time) maneuvers {
+	recent := maneuvers{}
+
+	points, err := t.points.Between(now.Add(-maneuverWindow), now, "")
+	if err != nil {
+		log.Printf("Loading recent track points failed: %v", err)
+	}
+	recent.add(points)
+
+	return recent
 }
 
 // publishGround sends new ground radar positions until the next full batch is due.
