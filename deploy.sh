@@ -5,7 +5,8 @@ if [ -f .env ]; then
   export $(grep -v '^#' .env | xargs)
   echo "[ENV] .env file loaded"
 else
-  echo "[ENV] ⚠️ No .env file found, using defaults"
+  echo "[ENV] ❌ No .env file found; copy .env.example to .env first"
+  exit 1
 fi
 
 APP_NAME="air_trail_backend"
@@ -24,6 +25,8 @@ docker rm -f $APP_NAME 2>/dev/null || true
 
 echo "[DOCKER] Starting the application..."
 docker run \
+	--restart unless-stopped \
+	-v "$PWD/.env:/app/.env:ro" \
 	--add-host=host.docker.internal:host-gateway \
 	--log-driver=json-file \
 	--log-opt max-size=10m \

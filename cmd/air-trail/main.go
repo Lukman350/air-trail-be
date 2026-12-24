@@ -20,6 +20,11 @@ func main() {
 
 	db := database.MustOpen(cfg.Database)
 
+	pool, err := db.DB()
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	aircraft := repository.NewAircraft(db)
 	trackPoints := repository.NewTrackPoints(db)
 	up := upstream.New(cfg.Upstream)
@@ -32,6 +37,11 @@ func main() {
 	tracking.Start()
 
 	router := gin.Default()
+	// The request limit needs the visitor's address, not that of Cloudflare or the proxy on this machine
+	router.TrustedPlatform = gin.PlatformCloudflare
+	if err := router.SetTrustedProxies([]string{"127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}); err != nil {
+		log.Fatal(err)
+	}
 
 	cors := cors.New(cors.Config{
 		AllowOrigins:     []string{"http://localhost:3000", "http://localhost:5173", "http://localhost:5500"},
@@ -59,6 +69,7 @@ func main() {
 		Airports:     repository.NewAirports(db),
 		AirportStats: service.NewAirportStats(trackPoints),
 		Upstream:     up,
+		Database:     pool,
 	})
 
 	log.Printf("🚀 Starting application in %s mode on localhost:%s", gin.Mode(), cfg.Port)

@@ -15,11 +15,10 @@ FROM alpine:latest
 WORKDIR /app
 COPY --from=builder /app/air_trail_backend .
 COPY --from=builder /app/web ./web
-COPY .env .
 
 # non-root user
 RUN adduser -D appuser
 USER appuser
 
-# Load env + run app
+# Needs .env mounted at /app/.env, as deploy.sh does; it is not in the image
 CMD ["./air_trail_backend"]
