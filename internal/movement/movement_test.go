@@ -109,6 +109,13 @@ func fly(level float32, turns ...float32) []model.TrackPoint {
 	return points
 }
 
+func climb(points []model.TrackPoint) []model.TrackPoint {
+	for i := range points {
+		points[i].FlightLevel += float32(3 * i)
+	}
+	return points
+}
+
 func repeat(turn float32, times int) []float32 {
 	turns := make([]float32, times)
 	for i := range turns {
@@ -129,6 +136,9 @@ func TestIsHolding(t *testing.T) {
 	}{
 		"a lap":                       {fly(150, lap...), true},
 		"half a lap":                  {fly(150, lap[:14]...), false},
+		"the second turn, up high":    {fly(150, lap[:21]...), true},
+		"the second turn, low":        {fly(80, lap[:21]...), false},
+		"a climbing turn":             {climb(fly(110, lap[:21]...)), false},
 		"left the holding":            {fly(150, left...), false},
 		"turns that cancel out":       {fly(150, append(repeat(30, 6), repeat(-30, 6)...)...), false},
 		"low circuits at an airfield": {fly(20, lap...), false},
