@@ -13,7 +13,7 @@ func (h handlers) airports(ctx *gin.Context) {
 	result, err := h.Airports.All()
 
 	if err != nil {
-		message(ctx, http.StatusInternalServerError, err.Error())
+		fail(ctx, err)
 		return
 	}
 
@@ -24,7 +24,7 @@ func (h handlers) waypoints(ctx *gin.Context) {
 	waypoints, err := h.Upstream.Waypoints()
 
 	if err != nil {
-		message(ctx, http.StatusInternalServerError, err.Error())
+		fail(ctx, err)
 		return
 	}
 
@@ -46,7 +46,7 @@ func (h handlers) aftn(ctx *gin.Context) {
 	case errors.As(err, &notFound):
 		message(ctx, http.StatusNotFound, err.Error())
 	case err != nil:
-		message(ctx, http.StatusInternalServerError, err.Error())
+		fail(ctx, err)
 	default:
 		ctx.JSON(http.StatusOK, result)
 	}

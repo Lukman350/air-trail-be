@@ -7,6 +7,7 @@ import (
 	"air-trail-backend/internal/model"
 	"air-trail-backend/internal/proximity"
 	"encoding/json"
+	"errors"
 	"log"
 	"maps"
 	"sync/atomic"
@@ -20,6 +21,9 @@ const publishInterval = 5 * time.Second
 
 // New ground radar positions are sent in between. Clients cannot predict ground traffic, so they draw it late.
 const groundInterval = time.Second
+
+// Batches older than this mean that publishing hangs.
+const maxPublishAge = time.Minute
 
 // How long flight history is kept for playback.
 const pathRetention = 90 * 24 * time.Hour
@@ -99,6 +103,27 @@ func (t *Tracking) Latest() (*websocket.PreparedMessage, bool, error) {
 	message, err := encodeTracks(*latest)
 
 	return message, true, err
+}
+
+// Check returns an error when clients get no fresh aircraft: publishing hangs, or upstream sends no ADS-B, the main source.
+func (t *Tracking) Check(now time.Time) error {
+	latest := t.latest.Load()
+
+	if latest == nil {
+		return errors.New("No aircraft yet")
+	}
+
+	for _, track := range *latest {
+		if textOf(track.AsterixType) != "Cat021" {
+			continue
+		}
+		if now.Sub(*track.UpdateTimestamp) > maxPublishAge {
+			return errors.New("Aircraft are no longer updated")
+		}
+		return nil
+	}
+
+	return errors.New("No ADS-B from upstream")
 }
 
 // follow keeps the live tracks current from a feed. While the stream is down, this loop polls REST.

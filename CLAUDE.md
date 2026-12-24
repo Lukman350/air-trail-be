@@ -18,11 +18,11 @@ go test ./...
 go run ./cmd/import-aircraft               # fills gaps in aircrafts_data from tar1090-db; safe to repeat
 go run ./cmd/import-routes                 # replaces routes_data with VRS standing data; run every few months
 go run ./cmd/import-csv                    # loads data/aircraftDatabase.csv; replaces rows, so run import-aircraft after it
-./deploy.sh                                # docker build + run, reads .env
+./deploy.sh                                # docker build + run, mounts .env; restarts by itself after a crash or reboot
 ```
 
 - Run everything from the repo root: `.env`, `web/` and `data/` are read relative to the working directory.
-- Tests are in `internal/config`, `internal/service`, `internal/asmgcs`, `internal/hub`, `internal/radar`, `internal/stomp`, `internal/upstream`, `internal/movement`, `internal/proximity` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
+- Tests are in `internal/config`, `internal/handler`, `internal/service`, `internal/asmgcs`, `internal/hub`, `internal/radar`, `internal/stomp`, `internal/upstream`, `internal/movement`, `internal/proximity` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
 - `gofmt -l` lists every file because the Windows checkout uses CRLF. Git stores LF.
 
 ## Layout
@@ -70,10 +70,13 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `GET /routes?callsigns=A,B` | The usual routes of up to 1,000 callsigns at once: `{"GIA408": ["WIII", "WARR"]}`; unknown callsigns are left out. For the airport board |
 | `GET /metar?icao=` | The latest METAR of an airport from aviationweather.gov, decoded (`model.Metar`); 404 when it has none. Kept 5 minutes per airport, because upstream allows 100 requests a minute |
 | `GET /sigmets` | Weather warnings in and near Indonesia (`model.Sigmet`) that have not ended, from aviationweather.gov: volcanic ash, thunderstorms, turbulence and others, with their areas. One list for everyone, kept 5 minutes; 502 when upstream fails |
+| `GET /health` | For an uptime monitor: 200, or 503 when the database is unreachable, upstream sends no ADS-B, or publishing hangs (`Tracking.Check`) |
 | `GET /jet_photos?reg=` | `JETPHOTOS_URL`; an upstream 404 gives an empty result |
 | `GET /aircraft/{type}.svg` | `web/static/icons/aircraft` |
 
-There is no authentication. Errors are returned as `{"message": "..."}`.
+There is no authentication. Errors are returned as `{"message": "..."}`; use `fail` for unexpected ones, which logs the error and does not show it to the public.
+
+The app is public, so `internal/handler/limit.go` limits requests: 300 a minute per visitor (429), and 4 at once for `/playback`, `/flights` and `/airport_stats` together, which read many rows (503 after 10 s of waiting). `/health` and the aircraft icons have no limit. The visitor's address is Cloudflare's `CF-Connecting-IP` (`TrustedPlatform` in `main.go`), which anyone can forge who reaches the server without Cloudflare.
 
 WebSocket messages:
 - Server to client: a JSON array with all live aircraft, each a `Cat021` object or `{"icaoAddress": "...", "delete": true}`.
@@ -158,9 +161,9 @@ Upstream calls go through `Client.get` in `internal/upstream/client.go` (30 s ti
 
 ## Configuration
 
-Copy `.env.example` to `.env`. Keys: `APP_ENV` (Gin mode: debug, release or test), `APP_PORT`, `BASE_URL_BDG`, `BASE_URL_NODE`, `JETPHOTOS_URL`, `POSTGRESQL_*`. The Dockerfile copies `.env` into the image, so do not push that image to a public registry.
+Copy `.env.example` to `.env`. Keys: `APP_ENV` (Gin mode: debug, release or test), `APP_PORT`, `BASE_URL_BDG`, `BASE_URL_NODE`, `JETPHOTOS_URL`, `POSTGRESQL_*`. `.env` is not in the Docker image (`.dockerignore`); `deploy.sh` mounts it. Images from before 2026-12-24 do contain it, so do not push those to a public registry.
 
-Allowed origins live in two places: CORS in `cmd/air-trail/main.go` (localhost only) and the WebSocket `CheckOrigin` in `internal/handler/websocket.go` (localhost and the production domain).
+In production the frontend and the API share one domain (`/api` is proxied here), so CORS does not matter there. Allowed origins live in two places: CORS in `cmd/air-trail/main.go` (localhost only) and the WebSocket `CheckOrigin` in `internal/handler/websocket.go` (localhost and the production domain).
 
 ## Conventions
 

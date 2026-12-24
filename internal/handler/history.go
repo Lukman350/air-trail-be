@@ -24,7 +24,7 @@ func (h handlers) path(ctx *gin.Context) {
 	result, err := h.Paths.Latest(params.Icao)
 
 	if err != nil {
-		message(ctx, http.StatusInternalServerError, err.Error())
+		fail(ctx, err)
 		return
 	}
 
@@ -56,7 +56,7 @@ func (h handlers) playback(ctx *gin.Context) {
 	tracks, err := h.Playback.Tracks(from, to, params.Icao)
 
 	if err != nil {
-		message(ctx, http.StatusInternalServerError, err.Error())
+		fail(ctx, err)
 		return
 	}
 
@@ -85,7 +85,7 @@ func (h handlers) flights(ctx *gin.Context) {
 	flights, err := search(term)
 
 	if err != nil {
-		message(ctx, http.StatusInternalServerError, err.Error())
+		fail(ctx, err)
 		return
 	}
 

@@ -38,7 +38,7 @@ func (h handlers) usualRoutes(ctx *gin.Context) {
 	routes, err := h.Routes.UsualMany(callsigns)
 
 	if err != nil {
-		message(ctx, http.StatusInternalServerError, err.Error())
+		fail(ctx, err)
 		return
 	}
 
@@ -57,7 +57,7 @@ func (h handlers) usualRoute(ctx *gin.Context) {
 	route, err := h.Routes.Usual(params.Callsign)
 
 	if err != nil {
-		message(ctx, http.StatusInternalServerError, err.Error())
+		fail(ctx, err)
 		return
 	}
 
