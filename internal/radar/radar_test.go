@@ -243,3 +243,36 @@ func TestSmoothFollowsTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestSmoothStraightensFarRadar(t *testing.T) {
+	tracker := NewTracker()
+	plots := [][3]float64{
+		{1, -0.3211, 104.7937}, {17, -0.3504, 104.8030}, {41, -0.3917, 104.8403}, {57, -0.4237, 104.8470}, {81, -0.4701, 104.8573}, {97, -0.5013, 104.8907}, {121, -0.5468, 104.9097}, {137, -0.5768, 104.9237},
+		{161, -0.6214, 104.9336}, {177, -0.6515, 104.9474}, {201, -0.6969, 104.9622}, {217, -0.7271, 104.9735},
+	}
+
+	// TNU678 flew straight when only Palembang saw it, 280 km away (2026-12-24). Here it is new to the radar.
+	for _, plot := range plots {
+		tracker.Add("PLB2", "1", Plot{Time: start.Add(time.Duration(plot[0]) * time.Second), Latitude: plot[1], Longitude: plot[2]})
+	}
+
+	var last Motion
+	least, most := 360.0, 0.0
+	for i, plot := range plots[:9] {
+		motion, ok := tracker.Smooth("PLB2", "1", start.Add(time.Duration(plot[0])*time.Second))
+		course := math.Atan2(motion.Longitude-last.Longitude, motion.Latitude-last.Latitude) * 180 / math.Pi
+
+		if !ok {
+			t.Errorf("at %.0f s: not smoothed", plot[0])
+		}
+		if i > 0 {
+			least, most = min(least, course), max(most, course)
+		}
+		last = motion
+	}
+
+	// Through the plots of 70 seconds alone, it swings from 148 to 163, and the first three points have too few
+	if most-least > 5 {
+		t.Errorf("course swings from %.0f to %.0f", least, most)
+	}
+}

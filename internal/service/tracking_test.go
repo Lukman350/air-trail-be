@@ -96,7 +96,7 @@ func TestSmoothRadarPoints(t *testing.T) {
 		track("no plots", "PKU2", time.Minute, same),
 		track("not stored", "TPG2", time.Minute, func(t *model.Cat021) { t.PathTimeMs = 0 }),
 		track("ADS-B", "TPG2", time.Minute, func(t *model.Cat021) { t.RadarOffset = nil }),
-	}, now)
+	}, now, time.Minute)
 
 	if len(waiting) != 1 || *waiting[0].IcaoAddress != "new" {
 		t.Errorf("waiting = %+v", waiting)
