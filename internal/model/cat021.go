@@ -33,9 +33,20 @@ type Cat021 struct {
 	Longitude       float64     `json:"longitude"`
 	OnGround        bool        `json:"onGround,omitempty"`   // only known from the ground radar
 	Vehicle         bool        `json:"vehicle,omitempty"`    // an airport vehicle
+	Maneuver        string      `json:"maneuver,omitempty"`   // "holding" or "goAround", set when sending
+	Near            *Near       `json:"near,omitempty"`       // another aircraft close by, set when sending
 	PositionTime    time.Time   `json:"-"`                    // when upstream measured the position
 	PositionAgeMs   int64       `json:"positionAgeMs"`        // set when sending
 	PathTimeMs      int64       `json:"pathTimeMs,omitempty"` // set when this position is stored as a path point
+}
+
+// Near is another aircraft that is close, or will be within two minutes when both fly straight on.
+type Near struct {
+	IcaoAddress string  `json:"icaoAddress"`
+	Distance    float64 `json:"distance"` // nautical miles, now
+	Height      float64 `json:"height"`   // feet between them, now
+	Closest     float64 `json:"closest"`  // nautical miles, at the closest moment ahead
+	Seconds     int     `json:"seconds"`  // until that moment; 0 when they are closest now
 }
 
 func (cat021 Cat021) IsDelete() bool {

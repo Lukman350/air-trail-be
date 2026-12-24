@@ -5,6 +5,7 @@ import (
 	"air-trail-backend/internal/flightpath"
 	"air-trail-backend/internal/hub"
 	"air-trail-backend/internal/model"
+	"air-trail-backend/internal/proximity"
 	"encoding/json"
 	"log"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/paulmach/orb"
 )
 
 const publishInterval = 5 * time.Second
@@ -54,7 +56,7 @@ func NewTracking(feeds []TrackFeed, aircraft AircraftLookup, points PathStore) *
 		feeds:    feeds,
 		aircraft: aircraft,
 		points:   points,
-		live:     trackStore{tracks: make(map[string]model.Cat021), groundUpdates: make(map[string]time.Time), headings: asmgcs.Headings{}},
+		live:     trackStore{tracks: make(map[string]model.Cat021), groundUpdates: make(map[string]time.Time), headings: asmgcs.Headings{}, radarOffsets: make(map[string]map[string]orb.Point), courses: make(map[string]course)},
 		hub:      hub.New[*websocket.PreparedMessage](),
 	}
 }
@@ -119,11 +121,16 @@ func (t *Tracking) follow(feed TrackFeed) {
 
 func (t *Tracking) publish() {
 	stored := make(map[string]flightpath.Point)
+	parked := make(map[string]*parking)
+	maneuvers := maneuvers{}
+	proximity := proximity.NewWatch()
 
 	for {
 		tracks := t.live.snapshot()
 		t.addAircraft(tracks)
-		t.storePathPoints(tracks, stored)
+		maneuvers.add(t.storePathPoints(tracks, stored, parked))
+		maneuvers.mark(tracks, time.Now())
+		proximity.Mark(tracks, time.Now())
 
 		t.latest.Store(&tracks)
 
@@ -192,11 +199,11 @@ func (t *Tracking) addAircraft(tracks []model.Cat021) {
 	}
 }
 
-// storePathPoints saves the positions that matter for a path and marks them for the clients.
-// stored holds the last saved point per aircraft.
-func (t *Tracking) storePathPoints(tracks []model.Cat021, stored map[string]flightpath.Point) {
+// storePathPoints saves the positions that matter for a path, marks them for the clients and returns them.
+// stored holds the last saved point per aircraft, parked where it stands.
+func (t *Tracking) storePathPoints(tracks []model.Cat021, stored map[string]flightpath.Point, parked map[string]*parking) []model.TrackPoint {
 	var points []model.TrackPoint
-	var indexes []int
+	current := make(map[int]model.TrackPoint)
 	live := make(map[string]bool, len(tracks))
 
 	for i, track := range tracks {
@@ -206,30 +213,50 @@ func (t *Tracking) storePathPoints(tracks []model.Cat021, stored map[string]flig
 			continue
 		}
 
-		point := track.TrackPoint()
-
-		// No flight path for vehicles, and standing still adds nothing to one
-		if track.Vehicle || (track.OnGround && point.Speed < 2) {
+		// No flight path for vehicles
+		if track.Vehicle {
 			continue
 		}
 
-		if last, ok := stored[point.IcaoAddress]; !ok || flightpath.NeedsPoint(last, point.PathPoint()) {
+		address := *track.IcaoAddress
+		if parked[address] == nil {
+			parked[address] = &parking{}
+		}
+
+		last, ok := stored[address]
+
+		// More than one when a parked aircraft has left
+		for _, point := range parked[address].add(track.TrackPoint()) {
+			// Standing still adds nothing to a path
+			if (track.OnGround && point.Speed < 2) || (ok && !flightpath.NeedsPoint(last, point.PathPoint())) {
+				continue
+			}
+
 			points = append(points, point)
-			indexes = append(indexes, i)
+			last, ok = point.PathPoint(), true
+
+			if point.Time.Equal(track.PositionTime) {
+				current[i] = point
+			}
 		}
 	}
 
 	maps.DeleteFunc(stored, func(address string, _ flightpath.Point) bool { return !live[address] })
+	maps.DeleteFunc(parked, func(address string, _ *parking) bool { return !live[address] })
 
 	if err := t.points.Save(points); err != nil {
 		log.Printf("Saving track points failed: %v", err)
-		return
+		return nil
 	}
 
-	for n, point := range points {
+	for _, point := range points {
 		stored[point.IcaoAddress] = point.PathPoint()
-		tracks[indexes[n]].PathTimeMs = point.Time.UnixMilli()
 	}
+	for i, point := range current {
+		tracks[i].PathTimeMs = point.Time.UnixMilli()
+	}
+
+	return points
 }
 
 func (t *Tracking) deleteOldPathPoints() {

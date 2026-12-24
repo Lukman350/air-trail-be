@@ -22,7 +22,7 @@ go run ./cmd/import-csv                    # loads data/aircraftDatabase.csv; re
 ```
 
 - Run everything from the repo root: `.env`, `web/` and `data/` are read relative to the working directory.
-- Tests are in `internal/config`, `internal/service`, `internal/asmgcs`, `internal/hub`, `internal/radar`, `internal/stomp` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
+- Tests are in `internal/config`, `internal/service`, `internal/asmgcs`, `internal/hub`, `internal/radar`, `internal/stomp`, `internal/upstream`, `internal/movement`, `internal/proximity` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
 - `gofmt -l` lists every file because the Windows checkout uses CRLF. Git stores LF.
 
 ## Layout
@@ -37,13 +37,15 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `cmd/import-csv/` | Imports the OpenSky CSV |
 | `internal/config/` | `Config` from `.env` and the environment |
 | `internal/database/` | `Open`, `Migrate`, and `MustOpen` (both, as every program starts) |
-| `internal/model/` | Shared structs: GORM tables (`aircrafts_data`, `airports_data`, `routes_data`, `track_points`) and JSON contracts (`Cat021`, `Aftn`, `Metar`, `Waypoint`, JetPhotos), `NotFoundError` |
+| `internal/model/` | Shared structs: GORM tables (`aircrafts_data`, `airports_data`, `routes_data`, `track_points`) and JSON contracts (`Cat021`, `Aftn`, `Metar`, `Waypoint`, `Sigmet`, JetPhotos), `NotFoundError` |
 | `internal/repository/` | One type per table; the only code that uses GORM |
-| `internal/upstream/` | `Client` for the upstream APIs: track REST and streams, AFTN, waypoints, JetPhotos, METAR |
-| `internal/service/` | Logic: `Tracking` (the Cat021 pipeline, `track_store.go`), `Playback`, `Flights`, `Paths`, `Routes`, `Metar` (with its cache). Each declares the interfaces it needs |
+| `internal/upstream/` | `Client` for the upstream APIs: track REST and streams, AFTN, waypoints, JetPhotos, METAR, SIGMET |
+| `internal/service/` | Logic: `Tracking` (the Cat021 pipeline, `track_store.go`), `Playback`, `Flights`, `Paths`, `Routes`, `Metar`, `Sigmets` and `AirportStats` (with their caches). Each declares the interfaces it needs |
 | `internal/handler/` | Binds input, calls a service, repository or the client, and answers; `router.go` registers every route, `websocket.go` the live socket |
 | `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar, and keeps the heading of what stands still |
 | `internal/flightpath/` | Which positions to store, and where a flight starts |
+| `internal/movement/` | Landings, takeoffs, go-arounds, holdings and taxi times from positions; `runways.csv` |
+| `internal/proximity/` | Finds aircraft that are, or soon will be, close together |
 | `internal/hub/` | Generic broadcast to subscribers |
 | `internal/radar/` | Estimates speed, heading and a smoother position from radar plots |
 | `internal/stomp/` | STOMP client for the upstream stream |
@@ -59,12 +61,15 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `GET /tracks?icao=` | Path of the latest flight from `track_points`: `[[longitude, latitude, flightLevel, unixMs], ...]` |
 | `GET /playback?from=&to=&icao=` | Stored points in a range of unix ms, at most 15 minutes, of every aircraft or only `icao`: `[{icaoAddress, callsign, registration, aircraftType, points: [[unixMs, longitude, latitude, flightLevel, speed, heading], ...]}]` |
 | `GET /flights?callsign=` | Stored flights with this ICAO callsign in the last 7 days, newest first: `[{icaoAddress, callsign, registration, aircraftType, from, to}]` in unix ms. Split with `flightpath.FlightStarts`. There is no index on callsign, so it reads all points of those days |
+| `GET /flights?icao=` | The same for one aircraft, but every stored flight (90 days), each with its own callsign. Uses the primary key |
 | `GET /airports` | `airports_data` table |
+| `GET /airport_stats?icao=&from=` | Traffic of the last 24 hours, or of the 24 hours from `from` (unix ms), from `track_points` (`AirportTraffic`): landings and takeoffs per hour and per runway, go-arounds, median taxi minutes. 404 when the airport's runways are unknown. The last 24 hours are kept 5 minutes per airport |
 | `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
 | `GET /:callsign/aftn` | `BASE_URL_NODE/aftn/{callsign}`; 404 when there is no data |
 | `GET /:callsign/route` | `routes_data`: `["WIII", "WARR", "WAMM"]`, the usual route and not a flight plan; 404 when unknown |
 | `GET /routes?callsigns=A,B` | The usual routes of up to 1,000 callsigns at once: `{"GIA408": ["WIII", "WARR"]}`; unknown callsigns are left out. For the airport board |
 | `GET /metar?icao=` | The latest METAR of an airport from aviationweather.gov, decoded (`model.Metar`); 404 when it has none. Kept 5 minutes per airport, because upstream allows 100 requests a minute |
+| `GET /sigmets` | Weather warnings in and near Indonesia (`model.Sigmet`) that have not ended, from aviationweather.gov: volcanic ash, thunderstorms, turbulence and others, with their areas. One list for everyone, kept 5 minutes; 502 when upstream fails |
 | `GET /jet_photos?reg=` | `JETPHOTOS_URL`; an upstream 404 gives an empty result |
 | `GET /aircraft/{type}.svg` | `web/static/icons/aircraft` |
 
@@ -89,7 +94,7 @@ Importing a package does nothing; `main` does it in this order:
 4. `Tracking.Start` loads the last headings from `track_points`, then starts the feed, publish and cleanup goroutines, which also write to `track_points`. Do not run the app with fake tracks on a real database.
 5. Gin registers the handlers and listens.
 
-Only `repository` and `database` need a database to test. `service`, `config`, `asmgcs`, `hub`, `radar`, `stomp` and `flightpath` test without one.
+Only `repository` and `database` need a database to test. `service`, `config`, `asmgcs`, `hub`, `radar`, `stomp`, `upstream`, `movement`, `proximity` and `flightpath` test without one.
 
 ## Cat021 flow
 
@@ -111,13 +116,17 @@ Cat021 goes silent when an aircraft touches down. Cat062 (`/cat-062-track`, `/to
 - New Cat062 positions are also sent every second (`publishGround`), as small batches between the full ones. The frontend draws ground traffic late, and this keeps that delay short.
 - Upstream's heading is 0 for anything that stands still and random below 3 kt, so `asmgcs.Headings` keeps the last one from when it moved, filled from `track_points` at startup. Without one, the heading is null and clients keep theirs.
 - Vehicles and standing aircraft are not stored in `track_points`.
+- Buildings reflect the radar, which moves parked aircraft up to 90 m, at up to 18 kt (pier B, 2026-12-11). `parking` (`internal/service/clean_path.go`) keeps an aircraft that stood still for 2 minutes in place in its path until it is 100 m away, then adds the way out. The live position still jumps.
 
 ## Radar (Cat048)
 
 Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat021 does not see, mostly around Singapore, Bali, Sulawesi and Papua. Positions are 0.3 to 3 km off, with a different error per radar.
 
-- `parseCat048` ignores the radar's own speed and heading: many radars send none, and some are wrong. `radar.Tracker` derives them from the last plots: a straight line through them, whose heading is that of their mean time (often 10 s old), plus the turn in the last 10 s from a parabola through them. The turn counts only when the parabolas through all plots, all but the last, and all but the last two agree, because one plot that is off bends a parabola's end. In turns that brought the median error from 14° to 9°, and kept it on straight flights. Anything slower than 50 kt is dropped, which also removes parked aircraft and test transponders (`PARROT`).
+- `radar.Tracker` derives position, speed and heading from the last plots of one radar, because many radars send no speed or heading and their own speed is up to 60 kt off. Straight flight is a line through up to 3 minutes of plots: far from a radar each plot is a km or more off, 20 s apart (Makassar, Banjarmasin). In a turn it is a parabola through the last 30 s, when that fits clearly better (`turnEvidence`). Noise also looks like a turn, so there is none when the radar's own heading stays within 3° (`steadyHeading`), when the plots are too far apart (`maxTurnWindow`), or when a radar without its own heading shows it in one plot only. Next to Singapore's holding patterns that brought the median error in turns from 165 to 64 m and from 11° to 5° (2026-12-11).
+- `parseCat048` uses the radar's own heading on straight flight, when it is within 15° of the estimate (`maxHeadingError`): plots can weave hundreds of metres around a straight flight (CEO99 near Kendari, 2026-12-11). In turns it is about 13° behind, so there the estimate counts. Anything slower than 50 kt is dropped, which also removes parked aircraft and test transponders (`PARROT`).
 - In `Tracking.live`, radar replaces another source, or another radar, only after 30 s of silence (`takeoverDelay`).
+- `trackStore.correctRadar` moves radar positions to where the other sources see the aircraft, or it slides sideways at every takeover. It measures each radar's offset per aircraft while the other source is at most 10 s old, and keeps it until the aircraft is gone. That brought the error against ADS-B from 7.5 to 1.3 km (p90, 2026-12-11). An aircraft that only radar has seen keeps the radar's error.
+- `trackStore.followCourse` keeps a radar track on the aircraft's last ADS-B course for up to 5 minutes, with that speed and heading, until radar sees it 1.5 km or 15° off for 10 s. So during a gap in ADS-B radar only confirms a straight flight, and a turn shows 10 s later.
 - Delete messages are ignored: they repeat an old position with a new time, and slow radars send one after every plot.
 - A plot that would need more than 1,000 kt from the radar's previous one (plus 3 km) starts the aircraft over in `radar.Tracker`: radars sometimes place an aircraft hundreds of km away, without callsign or squawk (BLI and MAS853, 2026-12-09).
 - Radar `MNO` (Manado) is skipped, because upstream places its aircraft 292 km too far south. Remove `misplacedRadar` once upstream fixes that.
@@ -126,9 +135,26 @@ Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat
 
 ## Flight history
 
-`track_points` stores positions for flight paths and playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 750,000 rows (125 MB) a day, of which Cat048 is 40%. `flightpath.LatestFlight` decides where a flight starts: another callsign (blank ones are skipped), an hour of silence, or 20 minutes of silence between two positions below 10,000 ft, which means the aircraft was parked. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
+`track_points` stores positions for flight paths and playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 750,000 rows (125 MB) a day, of which Cat048 is 40%. `flightpath.LatestFlight` decides where a flight starts: another callsign (blank ones are skipped), an hour of silence, or 20 minutes of silence between two positions below 10,000 ft, which means the aircraft was parked. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. `cleanPath` runs on stored points too, for `/tracks` and `/playback`: it applies `parking`, and drops the last point before ADS-B returns when radar had the aircraft beside or ahead of its course. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
 
 Upstream calls go through `Client.get` in `internal/upstream/client.go` (30 s timeout, status check, `NotFoundError` on 404). The AFTN API wraps the flight plan in `data`, which is null for an unknown callsign. Its old source, `BASE_URL/get-aftn`, answered only 502 on 2026-12-09.
+
+## Movements
+
+`movement.Find` reads the points of one aircraft. An approach is flight along a runway's centre line, below about the 3 degree path. It is a landing when the aircraft slows down on the ground, or when it disappears below 2,000 ft, because ADS-B is often lost there. It is a go-around when the aircraft was below 2,000 ft and then climbs 700 ft; a touch-and-go looks the same, so training fields such as Adisucipto (WAHH) have many. A takeoff is a climb along a runway after being on the ground or unseen. Away from Soekarno-Hatta takeoffs are often first seen kilometres out, after a turn, and are then missed (Bali on 2026-12-10: 77 landings, 27 takeoffs in 10 hours).
+
+- `IsHolding`: a whole lap within 12 minutes, back within 8 km of where it began, above 3,000 ft. Training and survey flights fly laps too.
+- `service/maneuvers.go` runs both on the live path points, and sets `maneuver` ("holding" or "goAround") in the full batches, for 3 and 10 minutes after they were last seen. It starts empty after a restart.
+- Taxi times need the ground radar, so they exist only for Soekarno-Hatta. They run from the landing to within 100 m of the stand, and back.
+- `runways.csv` is from OurAirports (public domain): 135 runways of the 122 airports in `airports_data` whose runway ends it knows. Another 127, mostly airstrips, have none.
+
+## Close aircraft
+
+`proximity.Watch` compares all live aircraft before each full batch and sets `near` on both of a pair: the other's address, distance and height between them now, and how close they get within two minutes when both fly straight on. It marks pairs that come within 3 NM while less than 700 ft apart, both above 10,000 ft, in three looks in a row. Lower down, parallel approaches, visual flights and flying schools are close all the time.
+
+- Radar mixes up aircraft that pass above each other: one gets the other's altitude, even its callsign, for up to a minute (GIA147 and CTV917, 2026-12-08). Every close pair that was checked in 38 hours of `track_points` above 10,000 ft was such a mix-up or normal traffic, except two small aircraft flying together in Papua. So an aircraft whose altitude jumps 900 ft, whose speed is impossible (over 700 kt, from a wrong position), or that is new, is left out for 90 s.
+- Aircraft that climb or descend towards each other do not count until they are at nearly the same altitude, because the altitude they are cleared to is unknown; predicting it gave 145 marks in those 38 hours. The rule as it is gave 5.
+- After a restart it needs 90 s before it marks anything.
 
 ## Configuration
 

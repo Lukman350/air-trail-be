@@ -12,14 +12,16 @@ import (
 
 // Deps is what the handlers call. Endpoints that only pass data through use a repository or the upstream client.
 type Deps struct {
-	Tracking *service.Tracking
-	Playback *service.Playback
-	Flights  *service.Flights
-	Paths    *service.Paths
-	Routes   *service.Routes
-	Metar    *service.Metar
-	Airports *repository.Airports
-	Upstream *upstream.Client
+	Tracking     *service.Tracking
+	Playback     *service.Playback
+	Flights      *service.Flights
+	Paths        *service.Paths
+	Routes       *service.Routes
+	Metar        *service.Metar
+	Sigmets      *service.Sigmets
+	Airports     *repository.Airports
+	AirportStats *service.AirportStats
+	Upstream     *upstream.Client
 }
 
 type handlers struct{ Deps }
@@ -33,11 +35,13 @@ func Register(r gin.IRouter, d Deps) {
 	r.GET("/playback", h.playback)
 	r.GET("/flights", h.flights)
 	r.GET("/airports", h.airports)
+	r.GET("/airport_stats", h.airportStats)
 	r.GET("/waypoints", h.waypoints)
 	r.GET("/:callsign/aftn", h.aftn)
 	r.GET("/:callsign/route", h.usualRoute)
 	r.GET("/routes", h.usualRoutes)
 	r.GET("/metar", h.metar)
+	r.GET("/sigmets", h.sigmets)
 	r.GET("/jet_photos", h.jetPhotos)
 }
 
