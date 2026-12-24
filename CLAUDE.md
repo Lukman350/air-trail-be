@@ -104,12 +104,25 @@ Only `repository` and `database` need a database to test. `service`, `config`, `
 `Tracking.follow` (one per feed: upstream STOMP streams Cat021, Cat062 and Cat048) → `Tracking.live` → `publish` (every 5 s) → `Tracking.hub` → one `sendTracks` goroutine per client.
 
 - The stream is `<service>/websocket/tracker/websocket`, topic `/topic/cat021tracks`, where `<service>` is `BASE_URL_BDG` without `/api`. Each (re)connect first loads all tracks over REST, so REST polling is the fallback while the stream is down.
-- `Tracking.live` (`internal/service/track_store.go`) keeps the newest track per `icaoAddress`, because several sensors report the same aircraft. Tracks older than 2 minutes are dropped, and below 3,000 ft already after 20 s, because a landed aircraft goes silent (`maxAge`). The frontend uses the same limits. This uses the server clock, so keep it correct.
+- `Tracking.live` (`internal/service/track_store.go`) keeps the newest track per `icaoAddress`, because several sensors report the same aircraft. Tracks older than 2 minutes are dropped, and below 3,000 ft already after 20 s, because a landed aircraft goes silent (`maxAge`). Above 10,000 ft they stay for up to 30 minutes, see Lost aircraft. The frontend uses the same limits. This uses the server clock, so keep it correct.
 - Each publish adds registration and type from `aircrafts_data` (`addAircraft`; upstream sends neither), stores path points, and sends everything to every client as one batch, encoded and compressed once (`encodeTracks`). A slow client skips to the newest batch, and a client that stops reading is dropped after 10 s. A new client first gets `Tracking.Latest`, encoded again so the position ages are right.
 - Some transponders send no speed or heading. `parseADSB` then estimates them from the last positions with `radar.Tracker`, as for Cat048, but keeps the position.
 - A position's time is the sensor's own (`timeOfMessage`, `measuredAt`) for Cat021 and Cat062. Upstream's `updateTimestamp` is up to 2 s later, by a varying amount, which put ADS-B 36 m (median) before or behind the aircraft instead of 6 m (2026-12-24). Cat048 has no sensor time.
 - `mode3A` is the squawk, from Cat021 and Cat048 alike. Many reports leave it out, and Cat062 never has one; the frontend keeps the last one.
 - `updateTimestamp` is always server time. `positionAgeMs` is how old the measured position was when the batch was encoded; the frontend animation depends on it.
+
+## Lost aircraft
+
+Sensors lose aircraft in the air for minutes at a time; upstream often sends nothing for 5 minutes. An aircraft above 10,000 ft and faster than 100 kt (`canBeLost`) is therefore sent until it should have arrived, at most 30 minutes after its last position (`maxLostAge`), and clients draw it where it should be. The rules are in `internal/service/lost.go`, chosen on gaps in four days of `track_points` (2026-12-24):
+
+- Flying straight on is 0.5 km off after 2 to 3 minutes, 2 km after 3 to 5 and 11 km after 5 to 10 (median). Below 10,000 ft it is 6 km after 2 to 3 minutes, because half of the aircraft turn, so those are dropped as before.
+- `destination` is where the leg of the callsign's usual route ends that fits the position and heading (`destination.go`), known for 80%. After 10 minutes clients turn to it. After 20 to 30 minutes that is 31 km off (p90 76), straight on 33 (p90 152), and flying there from the start 39 (p90 88). Without a destination, or when circling, an aircraft is sent for 10 minutes.
+- Of the aircraft that came back within 5 hours, 80% did so within 10 minutes and 95% within 30. The arrival time (`timeTo`, as in the frontend's `flightTimes.ts`) had passed for only 17 of 6,383 that came back within 30 minutes. Without the 30 minutes there would be 184 estimated aircraft on the map, because many leave our coverage for hours; now it is about 43.
+- `airports.csv` has the airports of the frontend's `airports.json`, because `airports_data` only has Indonesia's.
+- `circling` is set for an aircraft that turned 80° in 90 seconds or was holding in the last 5 minutes. Clients then keep it in place: for these the last position is nearer to where they come back (22 instead of 46 km while holding).
+- `withoutLanded` leaves out a lost aircraft that at its last rate of descent is below 10,000 ft by now, because it has perhaps landed and switched off its transponder, and one that was seen for less than 2 minutes, which may be an error of a radar. Clients remove it 30 s later.
+- Upstream's delete messages are ignored for these aircraft: ADS-B tracks are deleted 3 s after a report (median), and two thirds of the aircraft come back.
+- Lost aircraft are not stored in `track_points`, and `Tracking.Check` does not count them. A restart forgets those that upstream no longer lists.
 
 ## Ground radar (Cat062)
 

@@ -11,7 +11,7 @@ import (
 	"github.com/paulmach/orb/geo"
 )
 
-// Older positions are hidden. Keep in sync with getMaxPositionAge in the frontend's aircraftInterpolator.ts.
+// Older positions are hidden, unless canBeLost. Keep in sync with getMaxPositionAge in the frontend's interpolator.ts.
 const (
 	maxTrackAge = 2 * time.Minute
 	// Below 3,000 ft reports come every few seconds, so silence means the aircraft landed.
@@ -46,6 +46,9 @@ func maxAge(track model.Cat021) time.Duration {
 	}
 	if track.FlightLevel == nil || *track.FlightLevel < lowFlightLevel {
 		return maxLowTrackAge
+	}
+	if canBeLost(track) {
+		return maxLostAge
 	}
 	return maxTrackAge
 }
@@ -187,7 +190,8 @@ func (s *trackStore) update(track model.Cat021) {
 		// Another sensor may still see the aircraft.
 		sameTrack := ok && known.SystemTrackID != nil && track.SystemTrackID != nil && *known.SystemTrackID == *track.SystemTrackID
 
-		if !sameTrack {
+		// Upstream deletes many tracks seconds after a report, and most of those aircraft come back
+		if !sameTrack || canBeLost(known) {
 			return
 		}
 	} else if ok && !track.PositionTime.After(known.PositionTime.Add(takeoverDelay(track, known))) {
@@ -253,9 +257,12 @@ func (s *trackStore) snapshot() []model.Cat021 {
 		isOld := age > maxAge(track)
 
 		// A landed aircraft is remembered longer than it is shown, so radar does not bring it back at once.
-		if age > maxTrackAge || track.IsDelete() {
+		if age > max(maxTrackAge, maxAge(track)) || track.IsDelete() {
 			delete(s.tracks, address)
 			delete(s.groundUpdates, address)
+		}
+		// A lost aircraft comes back elsewhere, where the radar is off by another distance
+		if age > maxTrackAge || track.IsDelete() {
 			delete(s.radarOffsets, address)
 			delete(s.courses, address)
 		}

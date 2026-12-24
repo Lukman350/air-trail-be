@@ -5,6 +5,8 @@ import (
 	"air-trail-backend/internal/movement"
 	"maps"
 	"time"
+
+	"github.com/paulmach/orb"
 )
 
 const (
@@ -13,12 +15,17 @@ const (
 	// How long an aircraft keeps its mark: the far end of a long lap does not look like a holding
 	holdingShown  = 3 * time.Minute
 	goAroundShown = 10 * time.Minute
+	// Longer than an aircraft can be lost
+	pathKept = maxLostAge + maneuverWindow
 )
 
 type recentPath struct {
 	points []model.TrackPoint
 	// When a holding was last seen, and the last broken off approach
 	holding, goAround time.Time
+	// Where it flies, nil when unknown, as looked up when it was lost at this position time
+	destination *orb.Point
+	routedAt    time.Time
 }
 
 // maneuvers marks live aircraft that hold or broke off their approach, from their latest path points.
@@ -68,6 +75,6 @@ func (m maneuvers) mark(tracks []model.Cat021, now time.Time) {
 	}
 
 	maps.DeleteFunc(m, func(_ string, path *recentPath) bool {
-		return now.Sub(path.points[len(path.points)-1].Time) > maneuverWindow
+		return now.Sub(path.points[len(path.points)-1].Time) > pathKept
 	})
 }

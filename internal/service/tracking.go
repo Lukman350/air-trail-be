@@ -54,12 +54,18 @@ type RadarSmoother interface {
 	SmoothRadar(radarName, icaoAddress string, at time.Time) (radar.Motion, bool)
 }
 
+// RouteLookup finds where callsigns usually fly.
+type RouteLookup interface {
+	UsualMany(callsigns []string) (map[string][]string, error)
+}
+
 // Tracking follows the live tracks, stores their paths and sends them to clients.
 type Tracking struct {
 	feeds    []TrackFeed
 	aircraft AircraftLookup
 	points   PathStore
 	radar    RadarSmoother
+	routes   RouteLookup
 
 	live trackStore
 	// Every client gets all live tracks as one batch; a slow client skips to the newest.
@@ -68,12 +74,13 @@ type Tracking struct {
 	latest atomic.Pointer[[]model.Cat021]
 }
 
-func NewTracking(feeds []TrackFeed, aircraft AircraftLookup, points PathStore, radar RadarSmoother) *Tracking {
+func NewTracking(feeds []TrackFeed, aircraft AircraftLookup, points PathStore, radar RadarSmoother, routes RouteLookup) *Tracking {
 	return &Tracking{
 		feeds:    feeds,
 		aircraft: aircraft,
 		points:   points,
 		radar:    radar,
+		routes:   routes,
 		live:     trackStore{tracks: make(map[string]model.Cat021), groundUpdates: make(map[string]time.Time), headings: asmgcs.Headings{}, radarOffsets: make(map[string]map[string]orb.Point), courses: make(map[string]course)},
 		hub:      hub.New[*websocket.PreparedMessage](),
 	}
@@ -128,7 +135,8 @@ func (t *Tracking) Check(now time.Time) error {
 	}
 
 	for _, track := range *latest {
-		if textOf(track.AsterixType) != "Cat021" {
+		// Lost aircraft are still in the batch when upstream sends nothing
+		if textOf(track.AsterixType) != "Cat021" || track.UpdateTimestamp.Sub(track.PositionTime) > maxTrackAge {
 			continue
 		}
 		if now.Sub(*track.UpdateTimestamp) > maxPublishAge {
@@ -172,6 +180,8 @@ func (t *Tracking) publish() {
 		maneuvers.mark(tracks, time.Now())
 		proximity.Mark(tracks, time.Now())
 		unsmoothed = t.smoothRadarPoints(append(unsmoothed, tracks...), time.Now())
+		t.findDestinations(maneuvers, tracks, time.Now())
+		tracks = maneuvers.withoutLanded(tracks, time.Now())
 
 		t.latest.Store(&tracks)
 
