@@ -22,7 +22,7 @@ go run ./cmd/import-csv                    # loads data/aircraftDatabase.csv; re
 ```
 
 - Run everything from the repo root: `.env`, `web/` and `data/` are read relative to the working directory.
-- Tests are in `internal/config`, `internal/service`, `internal/asmgcs`, `internal/hub`, `internal/radar`, `internal/stomp`, `internal/upstream`, `internal/movement` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
+- Tests are in `internal/config`, `internal/service`, `internal/asmgcs`, `internal/hub`, `internal/radar`, `internal/stomp`, `internal/upstream`, `internal/movement`, `internal/proximity` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
 - `gofmt -l` lists every file because the Windows checkout uses CRLF. Git stores LF.
 
 ## Layout
@@ -45,6 +45,7 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar, and keeps the heading of what stands still |
 | `internal/flightpath/` | Which positions to store, and where a flight starts |
 | `internal/movement/` | Landings, takeoffs, go-arounds, holdings and taxi times from positions; `runways.csv` |
+| `internal/proximity/` | Finds aircraft that are, or soon will be, close together |
 | `internal/hub/` | Generic broadcast to subscribers |
 | `internal/radar/` | Estimates speed, heading and a smoother position from radar plots |
 | `internal/stomp/` | STOMP client for the upstream stream |
@@ -93,7 +94,7 @@ Importing a package does nothing; `main` does it in this order:
 4. `Tracking.Start` loads the last headings from `track_points`, then starts the feed, publish and cleanup goroutines, which also write to `track_points`. Do not run the app with fake tracks on a real database.
 5. Gin registers the handlers and listens.
 
-Only `repository` and `database` need a database to test. `service`, `config`, `asmgcs`, `hub`, `radar`, `stomp`, `upstream`, `movement` and `flightpath` test without one.
+Only `repository` and `database` need a database to test. `service`, `config`, `asmgcs`, `hub`, `radar`, `stomp`, `upstream`, `movement`, `proximity` and `flightpath` test without one.
 
 ## Cat021 flow
 
@@ -146,6 +147,14 @@ Upstream calls go through `Client.get` in `internal/upstream/client.go` (30 s ti
 - `service/maneuvers.go` runs both on the live path points, and sets `maneuver` ("holding" or "goAround") in the full batches, for 3 and 10 minutes after they were last seen. It starts empty after a restart.
 - Taxi times need the ground radar, so they exist only for Soekarno-Hatta. They run from the landing to within 100 m of the stand, and back.
 - `runways.csv` is from OurAirports (public domain): 135 runways of the 122 airports in `airports_data` whose runway ends it knows. Another 127, mostly airstrips, have none.
+
+## Close aircraft
+
+`proximity.Watch` compares all live aircraft before each full batch and sets `near` on both of a pair: the other's address, distance and height between them now, and how close they get within two minutes when both fly straight on. It marks pairs that come within 3 NM while less than 700 ft apart, both above 10,000 ft, in three looks in a row. Lower down, parallel approaches, visual flights and flying schools are close all the time.
+
+- Radar mixes up aircraft that pass above each other: one gets the other's altitude, even its callsign, for up to a minute (GIA147 and CTV917, 2026-12-08). Every close pair that was checked in 38 hours of `track_points` above 10,000 ft was such a mix-up or normal traffic, except two small aircraft flying together in Papua. So an aircraft whose altitude jumps 900 ft, whose speed is impossible (over 700 kt, from a wrong position), or that is new, is left out for 90 s.
+- Aircraft that climb or descend towards each other do not count until they are at nearly the same altitude, because the altitude they are cleared to is unknown; predicting it gave 145 marks in those 38 hours. The rule as it is gave 5.
+- After a restart it needs 90 s before it marks anything.
 
 ## Configuration
 

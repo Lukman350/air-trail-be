@@ -5,6 +5,7 @@ import (
 	"air-trail-backend/internal/flightpath"
 	"air-trail-backend/internal/hub"
 	"air-trail-backend/internal/model"
+	"air-trail-backend/internal/proximity"
 	"encoding/json"
 	"log"
 	"maps"
@@ -122,12 +123,14 @@ func (t *Tracking) publish() {
 	stored := make(map[string]flightpath.Point)
 	parked := make(map[string]*parking)
 	maneuvers := maneuvers{}
+	proximity := proximity.NewWatch()
 
 	for {
 		tracks := t.live.snapshot()
 		t.addAircraft(tracks)
 		maneuvers.add(t.storePathPoints(tracks, stored, parked))
 		maneuvers.mark(tracks, time.Now())
+		proximity.Mark(tracks, time.Now())
 
 		t.latest.Store(&tracks)
 
