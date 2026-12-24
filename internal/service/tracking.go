@@ -6,6 +6,7 @@ import (
 	"air-trail-backend/internal/hub"
 	"air-trail-backend/internal/model"
 	"air-trail-backend/internal/proximity"
+	"air-trail-backend/internal/radar"
 	"encoding/json"
 	"errors"
 	"log"
@@ -25,6 +26,10 @@ const groundInterval = time.Second
 // Batches older than this mean that publishing hangs.
 const maxPublishAge = time.Minute
 
+// Radar points are smoothed after this long, when plots from both sides of them are in. Less than the
+// 3 minutes that the radar package keeps plots.
+const smoothDelay = time.Minute
+
 // How long flight history is kept for playback.
 const pathRetention = 90 * 24 * time.Hour
 
@@ -38,8 +43,14 @@ type TrackFeed struct {
 // PathStore keeps the positions that make flight paths.
 type PathStore interface {
 	Save(points []model.TrackPoint) error
+	Move(points []model.TrackPoint) error
 	DeleteBefore(limit time.Time) (int64, error)
 	LastHeadings(since time.Time, minSpeed float32) (map[string]float32, error)
+}
+
+// RadarSmoother gives a better position for an earlier radar track, once later plots are known.
+type RadarSmoother interface {
+	SmoothRadar(radarName, icaoAddress string, at time.Time) (radar.Motion, bool)
 }
 
 // Tracking follows the live tracks, stores their paths and sends them to clients.
@@ -47,6 +58,7 @@ type Tracking struct {
 	feeds    []TrackFeed
 	aircraft AircraftLookup
 	points   PathStore
+	radar    RadarSmoother
 
 	live trackStore
 	// Every client gets all live tracks as one batch; a slow client skips to the newest.
@@ -55,11 +67,12 @@ type Tracking struct {
 	latest atomic.Pointer[[]model.Cat021]
 }
 
-func NewTracking(feeds []TrackFeed, aircraft AircraftLookup, points PathStore) *Tracking {
+func NewTracking(feeds []TrackFeed, aircraft AircraftLookup, points PathStore, radar RadarSmoother) *Tracking {
 	return &Tracking{
 		feeds:    feeds,
 		aircraft: aircraft,
 		points:   points,
+		radar:    radar,
 		live:     trackStore{tracks: make(map[string]model.Cat021), groundUpdates: make(map[string]time.Time), headings: asmgcs.Headings{}, radarOffsets: make(map[string]map[string]orb.Point), courses: make(map[string]course)},
 		hub:      hub.New[*websocket.PreparedMessage](),
 	}
@@ -149,6 +162,7 @@ func (t *Tracking) publish() {
 	parked := make(map[string]*parking)
 	maneuvers := maneuvers{}
 	proximity := proximity.NewWatch()
+	var unsmoothed []model.Cat021
 
 	for {
 		tracks := t.live.snapshot()
@@ -156,6 +170,7 @@ func (t *Tracking) publish() {
 		maneuvers.add(t.storePathPoints(tracks, stored, parked))
 		maneuvers.mark(tracks, time.Now())
 		proximity.Mark(tracks, time.Now())
+		unsmoothed = t.smoothRadarPoints(append(unsmoothed, tracks...), time.Now())
 
 		t.latest.Store(&tracks)
 
@@ -282,6 +297,40 @@ func (t *Tracking) storePathPoints(tracks []model.Cat021, stored map[string]flig
 	}
 
 	return points
+}
+
+// smoothRadarPoints moves the stored radar points to where the plots before and after them show the aircraft was.
+// It returns the tracks that are too new for that.
+func (t *Tracking) smoothRadarPoints(tracks []model.Cat021, now time.Time) []model.Cat021 {
+	var points []model.TrackPoint
+	var waiting []model.Cat021
+
+	for _, track := range tracks {
+		if track.PathTimeMs == 0 || track.RadarOffset == nil {
+			continue
+		}
+		if now.Sub(track.PositionTime) < smoothDelay {
+			waiting = append(waiting, track)
+			continue
+		}
+
+		motion, ok := t.radar.SmoothRadar(textOf(track.SacSicName), *track.IcaoAddress, track.PositionTime)
+		if !ok {
+			continue
+		}
+
+		point := track.TrackPoint()
+		point.Longitude = motion.Longitude + track.RadarOffset[0]
+		point.Latitude = motion.Latitude + track.RadarOffset[1]
+		point.Heading = float32(motion.Heading)
+		points = append(points, point)
+	}
+
+	if err := t.points.Move(points); err != nil {
+		log.Printf("Smoothing track points failed: %v", err)
+	}
+
+	return waiting
 }
 
 func (t *Tracking) deleteOldPathPoints() {

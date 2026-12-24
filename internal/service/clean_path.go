@@ -91,7 +91,8 @@ func isSideways(from, to model.TrackPoint) bool {
 	return math.Abs(math.Remainder(course-float64(to.Heading), 360)) > maxSideways
 }
 
-// cleanPath leaves out the points of one aircraft that only show errors of the sensors. Oldest first.
+// cleanPath leaves out the points of one aircraft that only show errors of the sensors, and fills gaps in turns.
+// Oldest first.
 func cleanPath(points []model.TrackPoint) []model.TrackPoint {
 	var parking parking
 	var path []model.TrackPoint
@@ -105,5 +106,5 @@ func cleanPath(points []model.TrackPoint) []model.TrackPoint {
 		}
 	}
 
-	return path
+	return fillGaps(path)
 }
