@@ -49,14 +49,15 @@ func main() {
 	aircraftIcons.Static("/", "./web/static/icons/aircraft")
 
 	handler.Register(router, handler.Deps{
-		Tracking: tracking,
-		Playback: service.NewPlayback(trackPoints, aircraft),
-		Flights:  service.NewFlights(trackPoints, aircraft),
-		Paths:    service.NewPaths(trackPoints),
-		Routes:   service.NewRoutes(repository.NewRoutes(db)),
-		Metar:    service.NewMetar(up),
-		Airports: repository.NewAirports(db),
-		Upstream: up,
+		Tracking:     tracking,
+		Playback:     service.NewPlayback(trackPoints, aircraft),
+		Flights:      service.NewFlights(trackPoints, aircraft),
+		Paths:        service.NewPaths(trackPoints),
+		Routes:       service.NewRoutes(repository.NewRoutes(db)),
+		Metar:        service.NewMetar(up),
+		Airports:     repository.NewAirports(db),
+		AirportStats: service.NewAirportStats(trackPoints),
+		Upstream:     up,
 	})
 
 	log.Printf("🚀 Starting application in %s mode on localhost:%s", gin.Mode(), cfg.Port)

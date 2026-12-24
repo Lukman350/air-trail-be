@@ -22,7 +22,7 @@ go run ./cmd/import-csv                    # loads data/aircraftDatabase.csv; re
 ```
 
 - Run everything from the repo root: `.env`, `web/` and `data/` are read relative to the working directory.
-- Tests are in `internal/config`, `internal/service`, `internal/asmgcs`, `internal/hub`, `internal/radar`, `internal/stomp`, `internal/upstream` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
+- Tests are in `internal/config`, `internal/service`, `internal/asmgcs`, `internal/hub`, `internal/radar`, `internal/stomp`, `internal/upstream`, `internal/movement` and `internal/flightpath`. `test/websocket_test.js` is a manual WebSocket client, and `cmd/udp-test` a manual multicast listener.
 - `gofmt -l` lists every file because the Windows checkout uses CRLF. Git stores LF.
 
 ## Layout
@@ -40,10 +40,11 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `internal/model/` | Shared structs: GORM tables (`aircrafts_data`, `airports_data`, `routes_data`, `track_points`) and JSON contracts (`Cat021`, `Aftn`, `Metar`, `Waypoint`, JetPhotos), `NotFoundError` |
 | `internal/repository/` | One type per table; the only code that uses GORM |
 | `internal/upstream/` | `Client` for the upstream APIs: track REST and streams, AFTN, waypoints, JetPhotos, METAR |
-| `internal/service/` | Logic: `Tracking` (the Cat021 pipeline, `track_store.go`), `Playback`, `Flights`, `Paths`, `Routes`, `Metar` (with its cache). Each declares the interfaces it needs |
+| `internal/service/` | Logic: `Tracking` (the Cat021 pipeline, `track_store.go`), `Playback`, `Flights`, `Paths`, `Routes`, `Metar` and `AirportStats` (with their caches). Each declares the interfaces it needs |
 | `internal/handler/` | Binds input, calls a service, repository or the client, and answers; `router.go` registers every route, `websocket.go` the live socket |
 | `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar, and keeps the heading of what stands still |
 | `internal/flightpath/` | Which positions to store, and where a flight starts |
+| `internal/movement/` | Landings, takeoffs, go-arounds, holdings and taxi times from positions; `runways.csv` |
 | `internal/hub/` | Generic broadcast to subscribers |
 | `internal/radar/` | Estimates speed, heading and a smoother position from radar plots |
 | `internal/stomp/` | STOMP client for the upstream stream |
@@ -61,6 +62,7 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `GET /flights?callsign=` | Stored flights with this ICAO callsign in the last 7 days, newest first: `[{icaoAddress, callsign, registration, aircraftType, from, to}]` in unix ms. Split with `flightpath.FlightStarts`. There is no index on callsign, so it reads all points of those days |
 | `GET /flights?icao=` | The same for one aircraft, but every stored flight (90 days), each with its own callsign. Uses the primary key |
 | `GET /airports` | `airports_data` table |
+| `GET /airport_stats?icao=` | Traffic of the last 24 hours from `track_points` (`AirportTraffic`): landings and takeoffs per hour and per runway, go-arounds, median taxi minutes. 404 when the airport's runways are unknown. Kept 5 minutes per airport |
 | `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
 | `GET /:callsign/aftn` | `BASE_URL_NODE/aftn/{callsign}`; 404 when there is no data |
 | `GET /:callsign/route` | `routes_data`: `["WIII", "WARR", "WAMM"]`, the usual route and not a flight plan; 404 when unknown |
@@ -90,7 +92,7 @@ Importing a package does nothing; `main` does it in this order:
 4. `Tracking.Start` loads the last headings from `track_points`, then starts the feed, publish and cleanup goroutines, which also write to `track_points`. Do not run the app with fake tracks on a real database.
 5. Gin registers the handlers and listens.
 
-Only `repository` and `database` need a database to test. `service`, `config`, `asmgcs`, `hub`, `radar`, `stomp`, `upstream` and `flightpath` test without one.
+Only `repository` and `database` need a database to test. `service`, `config`, `asmgcs`, `hub`, `radar`, `stomp`, `upstream`, `movement` and `flightpath` test without one.
 
 ## Cat021 flow
 
@@ -134,6 +136,15 @@ Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat
 `track_points` stores positions for flight paths and playback. `flightpath.NeedsPoint` decides what to store: a turn, climb, speed or callsign change, and at least one point a minute. Interpolate between points. That is about 750,000 rows (125 MB) a day, of which Cat048 is 40%. `flightpath.LatestFlight` decides where a flight starts: another callsign (blank ones are skipped), an hour of silence, or 20 minutes of silence between two positions below 10,000 ft, which means the aircraft was parked. `deleteOldPathPoints` removes points older than 90 days (`pathRetention`), every hour. The primary key is `(icao_address, time)`, with an index on `time` for playback and deletion. `cleanPath` runs on stored points too, for `/tracks` and `/playback`: it applies `parking`, and drops the last point before ADS-B returns when radar had the aircraft beside or ahead of its course. A stored position is sent to clients with `pathTimeMs`, so an open path grows live.
 
 Upstream calls go through `Client.get` in `internal/upstream/client.go` (30 s timeout, status check, `NotFoundError` on 404). The AFTN API wraps the flight plan in `data`, which is null for an unknown callsign. Its old source, `BASE_URL/get-aftn`, answered only 502 on 2026-12-09.
+
+## Movements
+
+`movement.Find` reads the points of one aircraft. An approach is flight along a runway's centre line, below about the 3 degree path. It is a landing when the aircraft slows down on the ground, or when it disappears below 2,000 ft, because ADS-B is often lost there. It is a go-around when the aircraft was below 2,000 ft and then climbs 700 ft; a touch-and-go looks the same, so training fields such as Adisucipto (WAHH) have many. A takeoff is a climb along a runway after being on the ground or unseen. Away from Soekarno-Hatta takeoffs are often first seen kilometres out, after a turn, and are then missed (Bali on 2026-12-10: 77 landings, 27 takeoffs in 10 hours).
+
+- `IsHolding`: a whole lap within 12 minutes, back within 8 km of where it began, above 3,000 ft. Training and survey flights fly laps too.
+- `service/maneuvers.go` runs both on the live path points, and sets `maneuver` ("holding" or "goAround") in the full batches, for 3 and 10 minutes after they were last seen. It starts empty after a restart.
+- Taxi times need the ground radar, so they exist only for Soekarno-Hatta. They run from the landing to within 100 m of the stand, and back.
+- `runways.csv` is from OurAirports (public domain): 135 runways of the 122 airports in `airports_data` whose runway ends it knows. Another 127, mostly airstrips, have none.
 
 ## Configuration
 

@@ -4,6 +4,7 @@ import (
 	"air-trail-backend/internal/model"
 	"time"
 
+	"github.com/paulmach/orb"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -61,6 +62,18 @@ func (r *TrackPoints) Between(from, to time.Time, icaoAddress string) ([]model.T
 		query = query.Where("icao_address = ?", icaoAddress)
 	}
 	err := query.Order("icao_address, time").Find(&points).Error
+
+	return points, err
+}
+
+// Around returns the low points in an area and a time range, by aircraft and then by time.
+func (r *TrackPoints) Around(area orb.Bound, maxFlightLevel float32, from, to time.Time) ([]model.TrackPoint, error) {
+	var points []model.TrackPoint
+	err := r.db.
+		Where("time >= ? AND time < ? AND flight_level <= ?", from, to, maxFlightLevel).
+		Where("latitude BETWEEN ? AND ? AND longitude BETWEEN ? AND ?", area.Bottom(), area.Top(), area.Left(), area.Right()).
+		Order("icao_address, time").
+		Find(&points).Error
 
 	return points, err
 }
