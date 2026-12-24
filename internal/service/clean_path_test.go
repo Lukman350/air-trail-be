@@ -88,7 +88,7 @@ func (*savedPoints) LastHeadings(time.Time, float32) (map[string]float32, error)
 
 func TestStorePathPointsSkipsParkedJitter(t *testing.T) {
 	store := &savedPoints{}
-	tracking := NewTracking(nil, nil, store, nil)
+	tracking := NewTracking(nil, nil, store, nil, nil)
 	stored, parked := map[string]flightpath.Point{}, map[string]*parking{}
 
 	for _, point := range parkedLNI015() {

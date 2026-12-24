@@ -27,13 +27,14 @@ func main() {
 
 	aircraft := repository.NewAircraft(db)
 	trackPoints := repository.NewTrackPoints(db)
+	routes := service.NewRoutes(repository.NewRoutes(db))
 	up := upstream.New(cfg.Upstream)
 
 	tracking := service.NewTracking([]service.TrackFeed{
 		{Name: "Cat021", Get: up.Cat021, Stream: up.StreamCat021},
 		{Name: "Cat062", Get: up.Cat062, Stream: up.StreamCat062},
 		{Name: "Cat048", Get: up.Cat048, Stream: up.StreamCat048},
-	}, aircraft, trackPoints, up)
+	}, aircraft, trackPoints, up, routes)
 	tracking.Start()
 
 	router := gin.Default()
@@ -63,7 +64,7 @@ func main() {
 		Playback:     service.NewPlayback(trackPoints, aircraft),
 		Flights:      service.NewFlights(trackPoints, aircraft),
 		Paths:        service.NewPaths(trackPoints),
-		Routes:       service.NewRoutes(repository.NewRoutes(db)),
+		Routes:       routes,
 		Metar:        service.NewMetar(up),
 		Sigmets:      service.NewSigmets(up),
 		Airports:     repository.NewAirports(db),

@@ -8,7 +8,7 @@ import (
 )
 
 func newTestTracking(aircraft fakeAircraft) *Tracking {
-	return NewTracking(nil, aircraft, nil, nil)
+	return NewTracking(nil, aircraft, nil, nil, nil)
 }
 
 func TestAddAircraftFillsRegistrationAndType(t *testing.T) {
@@ -48,8 +48,8 @@ func TestAddAircraftKeepsUpstreamWhenUnknown(t *testing.T) {
 func TestCheck(t *testing.T) {
 	now := at(12, 0)
 	old := now.Add(-2 * time.Minute)
-	track := func(source string, updated time.Time) *[]model.Cat021 {
-		return &[]model.Cat021{{AsterixType: text(source), UpdateTimestamp: &updated}}
+	track := func(source string, updated time.Time, age time.Duration) *[]model.Cat021 {
+		return &[]model.Cat021{{AsterixType: text(source), UpdateTimestamp: &updated, PositionTime: updated.Add(-age)}}
 	}
 
 	for _, test := range []struct {
@@ -59,9 +59,10 @@ func TestCheck(t *testing.T) {
 	}{
 		{"before the first batch", nil, false},
 		{"no aircraft", &[]model.Cat021{}, false},
-		{"only radar", track("Cat048", now), false},
-		{"publishing hangs", track("Cat021", old), false},
-		{"fresh ADS-B", track("Cat021", now), true},
+		{"only radar", track("Cat048", now, 0), false},
+		{"publishing hangs", track("Cat021", old, 0), false},
+		{"only lost aircraft", track("Cat021", now, 3*time.Minute), false},
+		{"fresh ADS-B", track("Cat021", now, 0), true},
 	} {
 		tracking := newTestTracking(nil)
 		tracking.latest.Store(test.latest)
@@ -80,7 +81,7 @@ func (fakeSmoother) SmoothRadar(radarName, _ string, _ time.Time) (radar.Motion,
 
 func TestSmoothRadarPoints(t *testing.T) {
 	store := &savedPoints{}
-	tracking := NewTracking(nil, nil, store, fakeSmoother{})
+	tracking := NewTracking(nil, nil, store, fakeSmoother{}, nil)
 	now := at(12, 0)
 	track := func(address, radarName string, age time.Duration, change func(*model.Cat021)) model.Cat021 {
 		track := model.Cat021{IcaoAddress: text(address), SacSicName: text(radarName), PositionTime: now.Add(-age), Latitude: 1.5, Longitude: 104.5, PathTimeMs: 1, RadarOffset: &[2]float64{0.25, -0.5}}
