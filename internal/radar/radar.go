@@ -4,6 +4,7 @@ package radar
 
 import (
 	"math"
+	"math/cmplx"
 	"sync"
 	"time"
 )
@@ -11,13 +12,17 @@ import (
 const (
 	minPlots = 3
 	minSpan  = 10 * time.Second
-	// Plots further back are only of use to Smooth, which looks 2 minutes back at most.
-	plotMemory = 3 * time.Minute
+	// Plots further back are only of use to Smooth: for a moment 3 minutes ago it looks 3 more minutes back.
+	plotMemory = 6*time.Minute + 30*time.Second
 	maxPlotAge = 90 * time.Second
 	// Plots that Smooth wants around a moment, to average their errors
 	smoothPlots = 7
 	// and the least it can do with
 	minSmoothPlots = 5
+	// Metres that plots must be off the line, or a parabola through fewer plots is as good
+	minLineError = 100
+	// and how much more than their own scatter that may be. More means the aircraft turned.
+	maxLineError = 1.5
 	// Faster than any airliner with a jet stream behind it, in knots, plus metres a plot may be off
 	maxSpeed = 1000
 	maxJump  = 3000
@@ -29,6 +34,10 @@ const (
 // How far to both sides Smooth looks for plots. Longer cuts the corners of turns, shorter leaves too few from
 // slow radars.
 var smoothWindows = []time.Duration{30 * time.Second, 45 * time.Second, 70 * time.Second}
+
+// The same for straight flight, longest first. Radars far away send a plot every 20 s that is up to 2.5 km off
+// (Palembang, 2026-12-24), so in 70 s there are too few to average.
+var lineWindows = []time.Duration{180 * time.Second, 150 * time.Second, 120 * time.Second, 90 * time.Second}
 
 type Plot struct {
 	Time      time.Time
@@ -109,13 +118,14 @@ func (t *Tracker) Smooth(radar, address string, at time.Time) (Motion, bool) {
 
 	plots := t.plots[key{radar, address}]
 
-	for i, window := range smoothWindows {
-		var around []Plot
-		for _, plot := range plots {
-			if plot.Time.Sub(at).Abs() < window {
-				around = append(around, plot)
-			}
+	for _, window := range lineWindows {
+		if motion, ok := line(plotsAround(plots, at, window), at, window); ok {
+			return motion, true
 		}
+	}
+
+	for i, window := range smoothWindows {
+		around := plotsAround(plots, at, window)
 
 		if len(around) >= smoothPlots || i == len(smoothWindows)-1 && len(around) >= minSmoothPlots {
 			return smooth(around, at, window)
@@ -123,6 +133,89 @@ func (t *Tracker) Smooth(radar, address string, at time.Time) (Motion, bool) {
 	}
 
 	return Motion{}, false
+}
+
+func plotsAround(plots []Plot, at time.Time, window time.Duration) []Plot {
+	var around []Plot
+	for _, plot := range plots {
+		if plot.Time.Sub(at).Abs() < window {
+			around = append(around, plot)
+		}
+	}
+
+	return around
+}
+
+// weightAt makes plots count less the further they are from the middle of a window, which reaches from -1 to 1.
+func weightAt(moment float64) float64 {
+	return math.Pow(1-math.Pow(math.Abs(moment), 3), 3)
+}
+
+// line fits a straight line through noisy plots. It is false when they do not lie around one: when they are further
+// off than they scatter from one plot to the next, the aircraft turned. As in filter, north is real and east imaginary.
+func line(plots []Plot, at time.Time, window time.Duration) (Motion, bool) {
+	if len(plots) < minSmoothPlots {
+		return Motion{}, false
+	}
+
+	origin := plots[0]
+	metersPerLongitude := metersPerDegree * math.Cos(origin.Latitude*math.Pi/180)
+	moments, places := make([]float64, len(plots)), make([]complex128, len(plots))
+
+	// Weighted sums of time^n, and of the place times time^n
+	var times [3]float64
+	var sums [2]complex128
+
+	for i, plot := range plots {
+		moment := float64(plot.Time.Sub(at)) / float64(window)
+		place := complex((plot.Latitude-origin.Latitude)*metersPerDegree, (plot.Longitude-origin.Longitude)*metersPerLongitude)
+		moments[i], places[i] = moment, place
+
+		weight := weightAt(moment)
+		for n := range times {
+			times[n] += weight
+			if n < len(sums) {
+				sums[n] += complex(weight, 0) * place
+			}
+			weight *= moment
+		}
+	}
+
+	determinant := times[0]*times[2] - times[1]*times[1]
+	if determinant < 1e-6 {
+		return Motion{}, false
+	}
+
+	position := (complex(times[2], 0)*sums[0] - complex(times[1], 0)*sums[1]) / complex(determinant, 0)
+	velocity := (complex(times[0], 0)*sums[1] - complex(times[1], 0)*sums[0]) / complex(determinant, 0)
+
+	// Mean squares, per direction: off the line, and of each plot off the line between its neighbours
+	var missed, scatter float64
+
+	for i, place := range places {
+		missed += weightAt(moments[i]) * square(place-position-complex(moments[i], 0)*velocity) / 2
+
+		if i > 0 && i < len(places)-1 {
+			part := (moments[i] - moments[i-1]) / (moments[i+1] - moments[i-1])
+			between := places[i-1] + complex(part, 0)*(places[i+1]-places[i-1])
+			scatter += square(place-between) / 2 / (1 + part*part + (1-part)*(1-part))
+		}
+	}
+
+	count := float64(len(plots))
+	missed = math.Sqrt(missed / times[0] * count / (count - 2))
+	scatter = math.Sqrt(scatter / (count - 2))
+
+	if missed < minLineError || missed > maxLineError*scatter {
+		return Motion{}, false
+	}
+
+	return Motion{
+		Latitude:  origin.Latitude + real(position)/metersPerDegree,
+		Longitude: origin.Longitude + imag(position)/metersPerLongitude,
+		Speed:     cmplx.Abs(velocity) / window.Seconds() / metersPerKnot,
+		Heading:   math.Mod(cmplx.Phase(velocity)*180/math.Pi+360, 360),
+	}, true
 }
 
 // smooth fits a parabola in which plots count less the further they are from the moment, so one plot more or
@@ -137,7 +230,7 @@ func smooth(plots []Plot, at time.Time, window time.Duration) (Motion, bool) {
 
 	for _, plot := range plots {
 		moment := float64(plot.Time.Sub(at)) / float64(window)
-		weight := math.Pow(1-math.Pow(math.Abs(moment), 3), 3)
+		weight := weightAt(moment)
 
 		for n := range times {
 			times[n] += weight

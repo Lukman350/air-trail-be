@@ -26,9 +26,12 @@ const groundInterval = time.Second
 // Batches older than this mean that publishing hangs.
 const maxPublishAge = time.Minute
 
-// Radar points are smoothed after this long, when plots from both sides of them are in. Less than the
-// 3 minutes that the radar package keeps plots.
-const smoothDelay = time.Minute
+// Radar points are smoothed after this long, when plots from both sides of them are in, and once more when all
+// plots that radar.Smooth looks at are.
+const (
+	smoothDelay     = time.Minute
+	lastSmoothDelay = 3 * time.Minute
+)
 
 // How long flight history is kept for playback.
 const pathRetention = 90 * 24 * time.Hour
@@ -171,7 +174,7 @@ func (t *Tracking) publish() {
 	parked := make(map[string]*parking)
 	maneuvers := t.recentManeuvers(time.Now())
 	proximity := proximity.NewWatch()
-	var unsmoothed []model.Cat021
+	var unsmoothed, smoothedOnce []model.Cat021
 
 	for {
 		tracks := t.live.snapshot()
@@ -179,7 +182,8 @@ func (t *Tracking) publish() {
 		maneuvers.add(t.storePathPoints(tracks, stored, parked))
 		maneuvers.mark(tracks, time.Now())
 		proximity.Mark(tracks, time.Now())
-		unsmoothed = t.smoothRadarPoints(append(unsmoothed, tracks...), time.Now())
+		unsmoothed = t.smoothRadarPoints(append(unsmoothed, tracks...), time.Now(), smoothDelay)
+		smoothedOnce = t.smoothRadarPoints(append(smoothedOnce, tracks...), time.Now(), lastSmoothDelay)
 		t.findDestinations(maneuvers, tracks, time.Now())
 		tracks = maneuvers.withoutLanded(tracks, time.Now())
 
@@ -325,7 +329,7 @@ func (t *Tracking) storePathPoints(tracks []model.Cat021, stored map[string]flig
 
 // smoothRadarPoints moves the stored radar points to where the plots before and after them show the aircraft was.
 // It returns the tracks that are too new for that.
-func (t *Tracking) smoothRadarPoints(tracks []model.Cat021, now time.Time) []model.Cat021 {
+func (t *Tracking) smoothRadarPoints(tracks []model.Cat021, now time.Time, delay time.Duration) []model.Cat021 {
 	var points []model.TrackPoint
 	var waiting []model.Cat021
 
@@ -333,7 +337,7 @@ func (t *Tracking) smoothRadarPoints(tracks []model.Cat021, now time.Time) []mod
 		if track.PathTimeMs == 0 || track.RadarOffset == nil {
 			continue
 		}
-		if now.Sub(track.PositionTime) < smoothDelay {
+		if now.Sub(track.PositionTime) < delay {
 			waiting = append(waiting, track)
 			continue
 		}
