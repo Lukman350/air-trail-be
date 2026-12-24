@@ -42,6 +42,32 @@ func TestLostAircraftStayInTheStore(t *testing.T) {
 	}
 }
 
+// QFA37 (2026-12-24): after a restart radar was silent, and upstream still listed ADS-B from 8 minutes earlier.
+func TestRestartDoesNotMoveAircraftBack(t *testing.T) {
+	now := time.Now().Round(time.Millisecond)
+	stored := func(address string, level float32) model.TrackPoint {
+		return model.TrackPoint{IcaoAddress: address, Time: now.Add(-time.Minute), Latitude: 1.17, Longitude: 105.1, FlightLevel: level, Speed: 330, Heading: 317}
+	}
+	tracking := NewTracking(nil, nil, &savedPoints{recent: []model.TrackPoint{stored("8a0001", 195), stored("8a0002", 20)}}, nil, nil)
+	tracking.live.restore(tracking.recentManeuvers(now))
+
+	tracking.live.update(flying(322, 445, 287, now.Add(-8*time.Minute)))
+
+	// Not the low one: it may have landed
+	if tracks := tracking.live.snapshot(); len(tracks) != 1 || *tracks[0].FlightLevel != 195 || tracks[0].Latitude != 1.17 {
+		t.Fatalf("got %+v, want the stored position", tracks)
+	}
+
+	// Radar does not have to wait, and a report of the same moment brings the squawk
+	radar := flying(195, 330, 317, now.Add(-time.Minute))
+	radar.AsterixType, radar.Mode3A = text("Cat048"), text("1350")
+	tracking.live.update(radar)
+
+	if tracks := tracking.live.snapshot(); len(tracks) != 1 || textOf(tracks[0].Mode3A) != "1350" {
+		t.Errorf("got %+v, want the radar report", tracks)
+	}
+}
+
 func TestWithoutLanded(t *testing.T) {
 	seen := at(12, 0)
 	// Points every 30 seconds until the aircraft is lost, with the change of level and heading a minute
@@ -54,6 +80,8 @@ func TestWithoutLanded(t *testing.T) {
 	}
 	holding := path(10, 200, 0, 0)
 	holding.holding = seen.Add(-2 * time.Minute)
+	later := path(10, 350, 0, 0)
+	later.points = append(later.points, model.TrackPoint{Time: seen.Add(time.Minute), FlightLevel: 80})
 
 	for name, test := range map[string]struct {
 		path            *recentPath
@@ -70,6 +98,7 @@ func TestWithoutLanded(t *testing.T) {
 		"straight leg of a holding":  {holding, 200, 3 * time.Minute, true, true},
 		"just appeared":              {path(1, 350, 0, 0), 350, 3 * time.Minute, false, false},
 		"never stored":               {nil, 350, 3 * time.Minute, false, false},
+		"seen later than this":       {later, 350, 3 * time.Minute, false, false},
 	} {
 		paths := maneuvers{}
 		if test.path != nil {

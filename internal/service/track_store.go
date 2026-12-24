@@ -58,6 +58,9 @@ func takeoverDelay(track, known model.Cat021) time.Duration {
 	source, knownSource := textOf(track.AsterixType), textOf(known.AsterixType)
 
 	switch {
+	case knownSource == "":
+		// From restore: a report of the same moment knows more, such as the squawk
+		return -time.Millisecond
 	case source == "Cat048" && (knownSource != "Cat048" || textOf(track.SacSicName) != textOf(known.SacSicName)):
 		return radarDelay
 	case source == "Cat062" && knownSource == "Cat021":

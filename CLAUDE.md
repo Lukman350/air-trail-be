@@ -94,7 +94,7 @@ Importing a package does nothing; `main` does it in this order:
 1. `config.Load` reads `.env` from the working directory and exits if it is missing.
 2. `database.MustOpen` connects to PostgreSQL (exits on failure) and migrates.
 3. Repositories, the upstream client and the services are built.
-4. `Tracking.Start` loads the last headings from `track_points`, then starts the feed, publish and cleanup goroutines, which also write to `track_points`. Do not run the app with fake tracks on a real database.
+4. `Tracking.Start` loads the last headings and the last 20 minutes of `track_points`, puts aircraft above 10,000 ft back where they were last stored (`restore`), then starts the feed, publish and cleanup goroutines, which also write to `track_points`. Do not run the app with fake tracks on a real database.
 5. Gin registers the handlers and listens.
 
 Only `repository` and `database` need a database to test. `service`, `config`, `asmgcs`, `hub`, `radar`, `stomp`, `upstream`, `movement`, `proximity` and `flightpath` test without one.
@@ -122,7 +122,7 @@ Sensors lose aircraft in the air for minutes at a time; upstream often sends not
 - `circling` is set for an aircraft that turned 80° in 90 seconds or was holding in the last 5 minutes. Clients then keep it in place: for these the last position is nearer to where they come back (22 instead of 46 km while holding).
 - `withoutLanded` leaves out a lost aircraft that at its last rate of descent is below 10,000 ft by now, because it has perhaps landed and switched off its transponder, and one that was seen for less than 2 minutes, which may be an error of a radar. Clients remove it 30 s later.
 - Upstream's delete messages are ignored for these aircraft: ADS-B tracks are deleted 3 s after a report (median), and two thirds of the aircraft come back.
-- Lost aircraft are not stored in `track_points`, and `Tracking.Check` does not count them. A restart forgets those that upstream no longer lists.
+- Lost aircraft are not stored in `track_points`, and `Tracking.Check` does not count them. After a restart they come back from `track_points` (`restore`), because upstream may only list an older position: QFA37 went back 8 minutes (2026-12-24). For the same reason `withoutLanded` leaves out a lost aircraft whose path has a newer point.
 
 ## Ground radar (Cat062)
 
@@ -149,7 +149,7 @@ Cat048 (`/cat-048-track`, `/topic/cat048tracks`) adds 45 to 70 aircraft that Cat
 - Delete messages are ignored: they repeat an old position with a new time, and slow radars send one after every plot.
 - A plot that would need more than 1,000 kt from the radar's previous one (plus 3 km) starts the aircraft over in `radar.Tracker`: radars sometimes place an aircraft hundreds of km away, without callsign or squawk (BLI and MAS853, 2026-12-09).
 - Radar `MNO` (Manado) is skipped, because upstream places its aircraft 292 km too far south. Remove `misplacedRadar` once upstream fixes that.
-- Upstream sometimes sends nothing from a radar about an aircraft for 5 minutes, until it deletes the old track.
+- Upstream often sends nothing from a radar about an aircraft for 5 minutes, until it deletes the old track; seconds later the same track is back. In 45 minutes of the stream (2026-12-24) this was 1,035 of the 1,666 silences over a minute, on all radars. `/cat-048-track` has nothing newer meanwhile, so only upstream can fix it.
 - Tracks without an ICAO address are skipped, because they cannot be matched with the other sources.
 
 ## Flight history

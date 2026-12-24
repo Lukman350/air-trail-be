@@ -100,10 +100,13 @@ func (t *Tracking) Start() {
 		log.Printf("[Cat021] Loaded %d headings in %v", len(headings), time.Since(start).Round(time.Millisecond))
 	}
 
+	recent := t.recentManeuvers(start)
+	t.live.restore(recent)
+
 	for _, feed := range t.feeds {
 		go t.follow(feed)
 	}
-	go t.publish()
+	go t.publish(recent)
 	go t.deleteOldPathPoints()
 }
 
@@ -169,10 +172,9 @@ func (t *Tracking) follow(feed TrackFeed) {
 	}
 }
 
-func (t *Tracking) publish() {
+func (t *Tracking) publish(maneuvers maneuvers) {
 	stored := make(map[string]flightpath.Point)
 	parked := make(map[string]*parking)
-	maneuvers := t.recentManeuvers(time.Now())
 	proximity := proximity.NewWatch()
 	var unsmoothed, smoothedOnce []model.Cat021
 

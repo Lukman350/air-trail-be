@@ -42,6 +42,29 @@ func canBeLost(track model.Cat021) bool {
 		track.Speed != nil && *track.Speed >= minLostSpeed
 }
 
+// restore puts the aircraft that were high in the air before a restart back where they were last stored. Upstream may
+// list an older position of them, or none.
+func (s *trackStore) restore(recent maneuvers) {
+	for address, path := range recent {
+		point := path.points[len(path.points)-1]
+		track := model.Cat021{
+			IcaoAddress:  &address,
+			Callsign:     &point.Callsign,
+			FlightLevel:  &point.FlightLevel,
+			Speed:        &point.Speed,
+			Heading:      &point.Heading,
+			Latitude:     point.Latitude,
+			Longitude:    point.Longitude,
+			Coordinates:  &[2]float64{point.Longitude, point.Latitude},
+			PositionTime: point.Time,
+		}
+
+		if canBeLost(track) {
+			s.tracks[address] = track
+		}
+	}
+}
+
 // since returns the first point of the last while before a time, nil without one.
 func (p *recentPath) since(at time.Time, while time.Duration) *model.TrackPoint {
 	for i, point := range p.points {
@@ -140,7 +163,9 @@ func (m maneuvers) withoutLanded(tracks []model.Cat021, now time.Time) []model.C
 
 		path := m[*track.IcaoAddress]
 
-		return path == nil || track.PositionTime.Sub(path.points[0].Time) < minSeen ||
+		// Upstream's list can have a report from before the aircraft came down and was forgotten
+		return path == nil || path.points[len(path.points)-1].Time.Sub(track.PositionTime) > time.Second ||
+			track.PositionTime.Sub(path.points[0].Time) < minSeen ||
 			now.Sub(track.PositionTime) > path.maxAge(track) || path.isDown(track, now)
 	})
 }
