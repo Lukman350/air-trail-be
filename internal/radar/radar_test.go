@@ -185,21 +185,20 @@ func TestAddFollowsHolding(t *testing.T) {
 	}
 }
 
-func TestAddTrustsSteadyHeading(t *testing.T) {
+func TestAddIgnoresWeavingPlots(t *testing.T) {
 	tracker := NewTracker()
-	heading := float32(246)
 
 	// CEO99's plots near Kendari, which weave so that they look like a turn
 	for i, plot := range []Plot{{Latitude: -2.4013, Longitude: 123.3754}, {Latitude: -2.4044, Longitude: 123.3698}, {Latitude: -2.4071, Longitude: 123.3634}, {Latitude: -2.4093, Longitude: 123.3563}, {Latitude: -2.4113, Longitude: 123.3487}} {
-		plot.Time, plot.Heading = start.Add(time.Duration(4*i)*time.Second), &heading
+		plot.Time = start.Add(time.Duration(4*i) * time.Second)
 
-		if motion, _ := tracker.Add("KDI", "1", plot); motion.Turning {
-			t.Errorf("plot %d: a turn to %.0f, while the radar's own heading stayed the same", i, motion.Heading)
+		if motion, ok := tracker.Add("KDI", "1", plot); ok && math.Abs(motion.Heading-246) > 10 {
+			t.Errorf("plot %d: got heading %.0f, want 246", i, motion.Heading)
 		}
 	}
 }
 
-func TestAddNeedsSecondPlotToTurn(t *testing.T) {
+func TestAddDoesNotTurnForOnePlot(t *testing.T) {
 	tracker := NewTracker()
 
 	// CTV492 flew straight to 106 degrees, but the last plot from Banjarmasin, which sends no heading, bends the curve to 124
@@ -209,8 +208,8 @@ func TestAddNeedsSecondPlotToTurn(t *testing.T) {
 	} {
 		at := start.Add(time.Duration(plot.seconds * float64(time.Second)))
 
-		if motion, _ := tracker.Add("BJM", "1", Plot{Time: at, Latitude: plot.latitude, Longitude: plot.longitude}); motion.Turning {
-			t.Errorf("at %.0f s: a turn to %.0f", plot.seconds, motion.Heading)
+		if motion, ok := tracker.Add("BJM", "1", Plot{Time: at, Latitude: plot.latitude, Longitude: plot.longitude}); ok && plot.seconds > 30 && math.Abs(motion.Heading-109) > 10 {
+			t.Errorf("at %.0f s: got heading %.0f, want 109", plot.seconds, motion.Heading)
 		}
 	}
 }

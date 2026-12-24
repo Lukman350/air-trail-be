@@ -18,9 +18,8 @@ func TestParseCat048Heading(t *testing.T) {
 		heading   any
 		low, high float64
 	}{
-		"the radar's own, near the plots": {246.0, 246, 246},
-		"wrong, so from the plots":        {90.0, 240, 265},
-		"none, so from the plots":         {nil, 240, 265},
+		"the radar's own does not count": {90.0, 240, 255},
+		"none":                           {nil, 240, 255},
 	} {
 		client := New(config.UpstreamConfig{})
 		heading, count := math.NaN(), 0
