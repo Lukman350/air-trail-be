@@ -24,7 +24,7 @@ func TestLostAircraftStayInTheStore(t *testing.T) {
 		"low":                {flying(80, 250, 0, time.Time{}), 3 * time.Minute, false},
 		"a test transponder": {flying(680, 0, 0, time.Time{}), 3 * time.Minute, false},
 	} {
-		store := trackStore{tracks: map[string]model.Cat021{}, groundUpdates: map[string]time.Time{}, headings: asmgcs.Headings{}, radarOffsets: map[string]map[string]orb.Point{}, courses: map[string]course{}}
+		store := trackStore{tracks: map[string]model.Cat021{}, groundUpdates: map[string]time.Time{}, headings: asmgcs.Headings{}}
 		test.track.PositionTime = time.Now().Add(-test.age)
 		store.update(test.track)
 

@@ -22,15 +22,18 @@ func (c *Client) StreamCat021(onTrack func(model.Cat021)) error {
 func (c *Client) parseADSB(feature *geojson.Feature) (model.Cat021, bool) {
 	track, ok := parseCat021(feature)
 
-	if !ok || track.IsDelete() || (track.Speed != nil && track.Heading != nil) {
+	if !ok || track.IsDelete() {
 		return track, ok
 	}
 
-	motion, known := c.adsbTracker.Add("ADS-B", *track.IcaoAddress, radar.Plot{
-		Time:      track.PositionTime,
-		Latitude:  track.Latitude,
-		Longitude: track.Longitude,
-	})
+	plot := radar.Plot{Time: track.PositionTime, Latitude: track.Latitude, Longitude: track.Longitude}
+
+	if track.Speed != nil && track.Heading != nil {
+		c.calibration.See(*track.IcaoAddress, plot, float64(*track.Speed), float64(*track.Heading))
+		return track, true
+	}
+
+	motion, known := c.adsbTracker.Add(*track.IcaoAddress, plot)
 
 	if known && track.Speed == nil {
 		speed := float32(motion.Speed)
