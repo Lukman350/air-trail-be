@@ -12,6 +12,9 @@ import (
 	"github.com/paulmach/orb/geojson"
 )
 
+// A sensor time further than this before upstream's is wrong. It is 0.08 to 2 s (2026-12-24).
+const maxSensorDelay = 10 * time.Second
+
 type parseTrack func(*geojson.Feature) (model.Cat021, bool)
 
 func (c *Client) getTracks(path string, parse parseTrack) ([]model.Cat021, error) {
@@ -77,9 +80,34 @@ func parseCat021(feature *geojson.Feature) (model.Cat021, bool) {
 
 	// A time in the future would block later reports, and upstream's clock can run ahead.
 	cat021.PositionTime = time.Now().UTC()
-	if cat021.UpdateTimestamp != nil && cat021.UpdateTimestamp.Before(cat021.PositionTime) {
-		cat021.PositionTime = *cat021.UpdateTimestamp
+	if cat021.UpdateTimestamp != nil {
+		if measured := measuredAt(*cat021.UpdateTimestamp, cat021.TimeOfMessage); measured.Before(cat021.PositionTime) {
+			cat021.PositionTime = measured
+		}
 	}
 
 	return cat021, true
+}
+
+// measuredAt returns when the sensor measured a position, from its seconds since midnight UTC. Upstream's own
+// time is up to 2 s later, and not by the same amount each time: that put ADS-B positions 36 m (median) before
+// or behind the aircraft, and this 6 m (2026-12-24). Cat048 has no sensor time.
+func measuredAt(updated time.Time, secondsOfDay *float32) time.Time {
+	if secondsOfDay == nil {
+		return updated
+	}
+
+	const day = 24 * time.Hour
+	delay := updated.Sub(updated.Truncate(day)) - time.Duration(float64(*secondsOfDay)*float64(time.Second))
+
+	// Measured before midnight, handled after it
+	if delay < -day/2 {
+		delay += day
+	}
+	if delay < 0 || delay > maxSensorDelay {
+		return updated
+	}
+
+	// Whole milliseconds, as clients get the time of a path point
+	return updated.Add(-delay).Round(time.Millisecond)
 }

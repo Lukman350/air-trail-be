@@ -21,6 +21,8 @@ const (
 	// (CEO99 near Kendari, 2026-12-11).
 	steadyHeading = 3
 	maxPlotAge    = 90 * time.Second
+	// Plots that Smooth wants around a moment, to average their errors
+	smoothPlots = 7
 	// As long as the aircraft flies straight. Far from a radar each plot is a km or more off, 20 s apart.
 	straightWindow = 3 * time.Minute
 	// How much better than a line a parabola must fit before it is a turn (the F of an F-test). Measured on
@@ -37,6 +39,10 @@ const (
 	metersPerDegree = 111_195
 	metersPerKnot   = 0.514444 // per second
 )
+
+// How far to both sides Smooth looks for plots. Longer cuts the corners of turns, shorter leaves too few from
+// slow radars.
+var smoothWindows = []time.Duration{30 * time.Second, 45 * time.Second, 70 * time.Second}
 
 type Plot struct {
 	Time      time.Time
@@ -141,6 +147,77 @@ func (t *Tracker) Add(radar, address string, plot Plot) (Motion, bool) {
 
 		plots = plots[1:]
 	}
+}
+
+// Smooth returns the motion at an earlier moment, from the plots before and after it. That is closer than Add
+// can know at the time, most of all in turns. It is false without enough plots around the moment.
+func (t *Tracker) Smooth(radar, address string, at time.Time) (Motion, bool) {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+
+	plots := t.plots[key{radar, address}]
+
+	for i, window := range smoothWindows {
+		var around []Plot
+		for _, plot := range plots {
+			if plot.Time.Sub(at).Abs() < window {
+				around = append(around, plot)
+			}
+		}
+
+		if len(around) >= smoothPlots || i == len(smoothWindows)-1 && len(around) >= goodPlots {
+			return smooth(around, at, window)
+		}
+	}
+
+	return Motion{}, false
+}
+
+// smooth fits a parabola in which plots count less the further they are from the moment, so one plot more or
+// less at the ends does not shift it (LOESS).
+func smooth(plots []Plot, at time.Time, window time.Duration) (Motion, bool) {
+	origin := plots[0]
+	metersPerLongitude := metersPerDegree * math.Cos(origin.Latitude*math.Pi/180)
+
+	// Weighted sums of time^n, and of metres from the origin times time^n. Times are parts of the window.
+	var times [5]float64
+	var east, north [3]float64
+
+	for _, plot := range plots {
+		moment := float64(plot.Time.Sub(at)) / float64(window)
+		weight := math.Pow(1-math.Pow(math.Abs(moment), 3), 3)
+
+		for n := range times {
+			times[n] += weight
+			if n < len(east) {
+				east[n] += weight * (plot.Longitude - origin.Longitude) * metersPerLongitude
+				north[n] += weight * (plot.Latitude - origin.Latitude) * metersPerDegree
+			}
+			weight *= moment
+		}
+	}
+
+	// Cramer's rule for position + speed·t + bend·t²; only the first two matter, at t = 0
+	a, b, c := times[2]*times[4]-times[3]*times[3], times[2]*times[3]-times[1]*times[4], times[1]*times[3]-times[2]*times[2]
+	d, e := times[0]*times[4]-times[2]*times[2], times[1]*times[2]-times[0]*times[3]
+	determinant := times[0]*a + times[1]*b + times[2]*c
+
+	if determinant < 1e-6 {
+		return Motion{}, false
+	}
+
+	solve := func(sums [3]float64) (position, speed float64) {
+		return (a*sums[0] + b*sums[1] + c*sums[2]) / determinant, (b*sums[0] + d*sums[1] + e*sums[2]) / determinant
+	}
+	x, speedEast := solve(east)
+	y, speedNorth := solve(north)
+
+	return Motion{
+		Latitude:  origin.Latitude + y/metersPerDegree,
+		Longitude: origin.Longitude + x/metersPerLongitude,
+		Speed:     math.Hypot(speedEast, speedNorth) / window.Seconds() / metersPerKnot,
+		Heading:   math.Mod(math.Atan2(speedEast, speedNorth)*180/math.Pi+360, 360),
+	}, true
 }
 
 // newestOf returns the last plots, as many as show a turn best.

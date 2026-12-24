@@ -132,6 +132,7 @@ func (s *trackStore) correctRadar(track *model.Cat021, known model.Cat021) {
 	track.Longitude += offset[0]
 	track.Latitude += offset[1]
 	track.Coordinates = &[2]float64{track.Longitude, track.Latitude}
+	track.RadarOffset = &[2]float64{offset[0], offset[1]}
 }
 
 // followCourse puts a radar track on the aircraft's last ADS-B course, as long as radar does not see it leave that.

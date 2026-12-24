@@ -68,10 +68,14 @@ func TestCleanPathDropsRadarPointWhenADSBReturns(t *testing.T) {
 	}
 }
 
-type savedPoints struct{ saved []model.TrackPoint }
+type savedPoints struct{ saved, moved []model.TrackPoint }
 
 func (s *savedPoints) Save(points []model.TrackPoint) error {
 	s.saved = append(s.saved, points...)
+	return nil
+}
+func (s *savedPoints) Move(points []model.TrackPoint) error {
+	s.moved = append(s.moved, points...)
 	return nil
 }
 func (*savedPoints) DeleteBefore(time.Time) (int64, error) { return 0, nil }
@@ -81,7 +85,7 @@ func (*savedPoints) LastHeadings(time.Time, float32) (map[string]float32, error)
 
 func TestStorePathPointsSkipsParkedJitter(t *testing.T) {
 	store := &savedPoints{}
-	tracking := NewTracking(nil, nil, store)
+	tracking := NewTracking(nil, nil, store, nil)
 	stored, parked := map[string]flightpath.Point{}, map[string]*parking{}
 
 	for _, point := range parkedLNI015() {

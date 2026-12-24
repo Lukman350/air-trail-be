@@ -14,7 +14,7 @@ import (
 type Client struct {
 	cfg  config.UpstreamConfig
 	http *http.Client
-	// Each is used by one feed's goroutine only
+	// Each gets the plots of one feed only
 	adsbTracker  *radar.Tracker
 	radarTracker *radar.Tracker
 }

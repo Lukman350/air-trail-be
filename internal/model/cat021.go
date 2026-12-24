@@ -37,6 +37,7 @@ type Cat021 struct {
 	Near            *Near       `json:"near,omitempty"`       // another aircraft close by, set when sending
 	PositionTime    time.Time   `json:"-"`                    // when upstream measured the position
 	PositionAgeMs   int64       `json:"positionAgeMs"`        // set when sending
+	RadarOffset     *[2]float64 `json:"-"`                    // degrees (longitude, latitude) added to a position from radar plots; nil for others
 	PathTimeMs      int64       `json:"pathTimeMs,omitempty"` // set when this position is stored as a path point
 }
 

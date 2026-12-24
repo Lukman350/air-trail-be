@@ -214,3 +214,33 @@ func TestAddNeedsSecondPlotToTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestSmoothFollowsTurn(t *testing.T) {
+	// 2 degrees a second at 300 kt: a circle of 4.4 km around 0, 110. Plots are up to 100 m off.
+	const radius = 300 * metersPerKnot / (2 * math.Pi / 180)
+	position := func(seconds float64) (latitude, longitude float64) {
+		sin, cos := math.Sincos(seconds * 2 * math.Pi / 180)
+		return radius * sin / metersPerDegree, 110 - radius*cos/metersPerDegree
+	}
+	missed := func(motion Motion, seconds float64) float64 {
+		latitude, longitude := position(seconds)
+		return math.Hypot(motion.Latitude-latitude, motion.Longitude-longitude) * metersPerDegree
+	}
+
+	for name, test := range map[string]struct{ interval, limit float64 }{"fast radar": {4, 60}, "slow radar": {15, 450}} {
+		tracker := NewTracker()
+
+		for seconds := 0.0; seconds <= 150; seconds += test.interval {
+			latitude, longitude := position(seconds)
+			tracker.Add("A", "1", Plot{Time: start.Add(time.Duration(seconds) * time.Second), Latitude: latitude + 100*math.Sin(seconds*seconds)/metersPerDegree, Longitude: longitude})
+		}
+
+		motion, ok := tracker.Smooth("A", "1", start.Add(60*time.Second))
+		if off := missed(motion, 60); !ok || off > test.limit || math.Abs(math.Remainder(motion.Heading-120, 360)) > 8 {
+			t.Errorf("%s: %v, %.0f m off, %+v", name, ok, off, motion)
+		}
+		if _, ok := tracker.Smooth("B", "1", start.Add(60*time.Second)); ok {
+			t.Errorf("%s: a radar without plots gave a position", name)
+		}
+	}
+}

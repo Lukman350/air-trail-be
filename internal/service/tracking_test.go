@@ -2,12 +2,13 @@ package service
 
 import (
 	"air-trail-backend/internal/model"
+	"air-trail-backend/internal/radar"
 	"testing"
 	"time"
 )
 
 func newTestTracking(aircraft fakeAircraft) *Tracking {
-	return NewTracking(nil, aircraft, nil)
+	return NewTracking(nil, aircraft, nil, nil)
 }
 
 func TestAddAircraftFillsRegistrationAndType(t *testing.T) {
@@ -68,5 +69,40 @@ func TestCheck(t *testing.T) {
 		if err := tracking.Check(now); (err == nil) != test.healthy {
 			t.Errorf("%s: Check() = %v, want healthy %v", test.name, err, test.healthy)
 		}
+	}
+}
+
+type fakeSmoother struct{}
+
+func (fakeSmoother) SmoothRadar(radarName, _ string, _ time.Time) (radar.Motion, bool) {
+	return radar.Motion{Latitude: 1, Longitude: 104, Heading: 90}, radarName == "TPG2"
+}
+
+func TestSmoothRadarPoints(t *testing.T) {
+	store := &savedPoints{}
+	tracking := NewTracking(nil, nil, store, fakeSmoother{})
+	now := at(12, 0)
+	track := func(address, radarName string, age time.Duration, change func(*model.Cat021)) model.Cat021 {
+		track := model.Cat021{IcaoAddress: text(address), SacSicName: text(radarName), PositionTime: now.Add(-age), Latitude: 1.5, Longitude: 104.5, PathTimeMs: 1, RadarOffset: &[2]float64{0.25, -0.5}}
+		change(&track)
+		return track
+	}
+	same := func(*model.Cat021) {}
+
+	waiting := tracking.smoothRadarPoints([]model.Cat021{
+		track("due", "TPG2", time.Minute, same),
+		track("new", "TPG2", 30*time.Second, same),
+		track("no plots", "PKU2", time.Minute, same),
+		track("not stored", "TPG2", time.Minute, func(t *model.Cat021) { t.PathTimeMs = 0 }),
+		track("ADS-B", "TPG2", time.Minute, func(t *model.Cat021) { t.RadarOffset = nil }),
+	}, now)
+
+	if len(waiting) != 1 || *waiting[0].IcaoAddress != "new" {
+		t.Errorf("waiting = %+v", waiting)
+	}
+	// The radar's offset stays
+	if len(store.moved) != 1 || store.moved[0].IcaoAddress != "due" || !store.moved[0].Time.Equal(now.Add(-time.Minute)) ||
+		store.moved[0].Latitude != 0.5 || store.moved[0].Longitude != 104.25 || store.moved[0].Heading != 90 {
+		t.Errorf("moved = %+v", store.moved)
 	}
 }

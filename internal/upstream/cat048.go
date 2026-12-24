@@ -4,6 +4,7 @@ import (
 	"air-trail-backend/internal/model"
 	"air-trail-backend/internal/radar"
 	"math"
+	"time"
 
 	"github.com/paulmach/orb/geojson"
 )
@@ -24,6 +25,11 @@ func (c *Client) Cat048() ([]model.Cat021, error) {
 // StreamCat048 passes live radar tracks to onTrack. It returns when the connection ends.
 func (c *Client) StreamCat048(onTrack func(model.Cat021)) error {
 	return c.streamTracks("/topic/cat048tracks", c.parseCat048, onTrack)
+}
+
+// SmoothRadar returns a better position for an earlier radar track, now that later plots are known.
+func (c *Client) SmoothRadar(radarName, icaoAddress string, at time.Time) (radar.Motion, bool) {
+	return c.radarTracker.Smooth(radarName, icaoAddress, at)
 }
 
 // parseCat048 gives a radar plot the form of a Cat021 track, with SacSicName as the radar's name.

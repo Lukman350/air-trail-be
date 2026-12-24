@@ -33,7 +33,7 @@ func main() {
 		{Name: "Cat021", Get: up.Cat021, Stream: up.StreamCat021},
 		{Name: "Cat062", Get: up.Cat062, Stream: up.StreamCat062},
 		{Name: "Cat048", Get: up.Cat048, Stream: up.StreamCat048},
-	}, aircraft, trackPoints)
+	}, aircraft, trackPoints, up)
 	tracking.Start()
 
 	router := gin.Default()

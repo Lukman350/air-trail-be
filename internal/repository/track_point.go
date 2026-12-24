@@ -22,6 +22,18 @@ func (r *TrackPoints) Save(points []model.TrackPoint) error {
 	return r.db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(points, 1000).Error
 }
 
+// Move gives stored points another position and heading.
+func (r *TrackPoints) Move(points []model.TrackPoint) error {
+	if len(points) == 0 {
+		return nil
+	}
+
+	return r.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "icao_address"}, {Name: "time"}},
+		DoUpdates: clause.AssignmentColumns([]string{"latitude", "longitude", "heading"}),
+	}).CreateInBatches(points, 1000).Error
+}
+
 // DeleteBefore deletes older points and returns how many.
 func (r *TrackPoints) DeleteBefore(limit time.Time) (int64, error) {
 	result := r.db.Where("time < ?", limit).Delete(&model.TrackPoint{})
