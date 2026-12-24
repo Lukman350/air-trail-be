@@ -14,9 +14,15 @@ type fakeAround struct {
 	calls  int
 }
 
-func (f *fakeAround) Around(orb.Bound, float32, time.Time, time.Time) ([]model.TrackPoint, error) {
+func (f *fakeAround) Around(_ orb.Bound, _ float32, from, to time.Time) ([]model.TrackPoint, error) {
 	f.calls++
-	return f.points, nil
+	var points []model.TrackPoint
+	for _, point := range f.points {
+		if !point.Time.Before(from) && !point.Time.After(to) {
+			points = append(points, point)
+		}
+	}
+	return points, nil
 }
 
 // approach is an aircraft on the way to runway 24 of Soekarno-Hatta, that lands or breaks off.
@@ -54,6 +60,14 @@ func TestAirportStats(t *testing.T) {
 	if stats.Get("WIII"); source.calls != 1 {
 		t.Errorf("%d queries, want 1", source.calls)
 	}
+
+	if day, err := stats.Day("wiii", at(0, 0)); err != nil || day.Hours[0].From != at(0, 0).UnixMilli() || day.Hours[9].Arrivals != 1 {
+		t.Errorf("today = %+v, %v; want an arrival at 9", day, err)
+	}
+	if day, err := stats.Day("WIII", at(0, 0).Add(-24*time.Hour)); err != nil || len(day.Hours) != 24 || len(day.Runways) != 0 {
+		t.Errorf("yesterday = %+v, %v; want nothing", day, err)
+	}
+
 	var notFound *model.NotFoundError
 	if _, err := stats.Get("XXXX"); !errors.As(err, &notFound) {
 		t.Errorf("unknown airport: %v", err)

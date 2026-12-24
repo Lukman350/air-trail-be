@@ -37,10 +37,10 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `cmd/import-csv/` | Imports the OpenSky CSV |
 | `internal/config/` | `Config` from `.env` and the environment |
 | `internal/database/` | `Open`, `Migrate`, and `MustOpen` (both, as every program starts) |
-| `internal/model/` | Shared structs: GORM tables (`aircrafts_data`, `airports_data`, `routes_data`, `track_points`) and JSON contracts (`Cat021`, `Aftn`, `Metar`, `Waypoint`, JetPhotos), `NotFoundError` |
+| `internal/model/` | Shared structs: GORM tables (`aircrafts_data`, `airports_data`, `routes_data`, `track_points`) and JSON contracts (`Cat021`, `Aftn`, `Metar`, `Waypoint`, `Sigmet`, JetPhotos), `NotFoundError` |
 | `internal/repository/` | One type per table; the only code that uses GORM |
-| `internal/upstream/` | `Client` for the upstream APIs: track REST and streams, AFTN, waypoints, JetPhotos, METAR |
-| `internal/service/` | Logic: `Tracking` (the Cat021 pipeline, `track_store.go`), `Playback`, `Flights`, `Paths`, `Routes`, `Metar` and `AirportStats` (with their caches). Each declares the interfaces it needs |
+| `internal/upstream/` | `Client` for the upstream APIs: track REST and streams, AFTN, waypoints, JetPhotos, METAR, SIGMET |
+| `internal/service/` | Logic: `Tracking` (the Cat021 pipeline, `track_store.go`), `Playback`, `Flights`, `Paths`, `Routes`, `Metar`, `Sigmets` and `AirportStats` (with their caches). Each declares the interfaces it needs |
 | `internal/handler/` | Binds input, calls a service, repository or the client, and answers; `router.go` registers every route, `websocket.go` the live socket |
 | `internal/asmgcs/` | Tells vehicles from aircraft on the ground radar, and keeps the heading of what stands still |
 | `internal/flightpath/` | Which positions to store, and where a flight starts |
@@ -62,12 +62,13 @@ Standard Go layout: programs in `cmd/`, everything else in `internal/`.
 | `GET /flights?callsign=` | Stored flights with this ICAO callsign in the last 7 days, newest first: `[{icaoAddress, callsign, registration, aircraftType, from, to}]` in unix ms. Split with `flightpath.FlightStarts`. There is no index on callsign, so it reads all points of those days |
 | `GET /flights?icao=` | The same for one aircraft, but every stored flight (90 days), each with its own callsign. Uses the primary key |
 | `GET /airports` | `airports_data` table |
-| `GET /airport_stats?icao=` | Traffic of the last 24 hours from `track_points` (`AirportTraffic`): landings and takeoffs per hour and per runway, go-arounds, median taxi minutes. 404 when the airport's runways are unknown. Kept 5 minutes per airport |
+| `GET /airport_stats?icao=&from=` | Traffic of the last 24 hours, or of the 24 hours from `from` (unix ms), from `track_points` (`AirportTraffic`): landings and takeoffs per hour and per runway, go-arounds, median taxi minutes. 404 when the airport's runways are unknown. The last 24 hours are kept 5 minutes per airport |
 | `GET /waypoints` | `BASE_URL_NODE/geojson/waypoint` |
 | `GET /:callsign/aftn` | `BASE_URL_NODE/aftn/{callsign}`; 404 when there is no data |
 | `GET /:callsign/route` | `routes_data`: `["WIII", "WARR", "WAMM"]`, the usual route and not a flight plan; 404 when unknown |
 | `GET /routes?callsigns=A,B` | The usual routes of up to 1,000 callsigns at once: `{"GIA408": ["WIII", "WARR"]}`; unknown callsigns are left out. For the airport board |
 | `GET /metar?icao=` | The latest METAR of an airport from aviationweather.gov, decoded (`model.Metar`); 404 when it has none. Kept 5 minutes per airport, because upstream allows 100 requests a minute |
+| `GET /sigmets` | Weather warnings in and near Indonesia (`model.Sigmet`) that have not ended, from aviationweather.gov: volcanic ash, thunderstorms, turbulence and others, with their areas. One list for everyone, kept 5 minutes; 502 when upstream fails |
 | `GET /jet_photos?reg=` | `JETPHOTOS_URL`; an upstream 404 gives an empty result |
 | `GET /aircraft/{type}.svg` | `web/static/icons/aircraft` |
 

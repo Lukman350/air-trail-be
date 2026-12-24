@@ -18,6 +18,7 @@ type Deps struct {
 	Paths        *service.Paths
 	Routes       *service.Routes
 	Metar        *service.Metar
+	Sigmets      *service.Sigmets
 	Airports     *repository.Airports
 	AirportStats *service.AirportStats
 	Upstream     *upstream.Client
@@ -40,6 +41,7 @@ func Register(r gin.IRouter, d Deps) {
 	r.GET("/:callsign/route", h.usualRoute)
 	r.GET("/routes", h.usualRoutes)
 	r.GET("/metar", h.metar)
+	r.GET("/sigmets", h.sigmets)
 	r.GET("/jet_photos", h.jetPhotos)
 }
 

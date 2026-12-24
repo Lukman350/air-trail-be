@@ -2,15 +2,18 @@ package handler
 
 import (
 	"air-trail-backend/internal/model"
+	"air-trail-backend/internal/service"
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
 type AirportStatsQueryParams struct {
 	Icao string `form:"icao" binding:"required,len=4,alpha"`
+	From int64  `form:"from"` // unix ms; the 24 hours from here instead of the last ones
 }
 
 func (h handlers) airportStats(ctx *gin.Context) {
@@ -20,7 +23,14 @@ func (h handlers) airportStats(ctx *gin.Context) {
 		return
 	}
 
-	stats, err := h.AirportStats.Get(params.Icao)
+	var stats *service.AirportTraffic
+	var err error
+	if params.From != 0 {
+		stats, err = h.AirportStats.Day(params.Icao, time.UnixMilli(params.From))
+	} else {
+		stats, err = h.AirportStats.Get(params.Icao)
+	}
+
 	var notFound *model.NotFoundError
 	switch {
 	case errors.As(err, &notFound):

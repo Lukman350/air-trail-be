@@ -55,6 +55,7 @@ func main() {
 		Paths:        service.NewPaths(trackPoints),
 		Routes:       service.NewRoutes(repository.NewRoutes(db)),
 		Metar:        service.NewMetar(up),
+		Sigmets:      service.NewSigmets(up),
 		Airports:     repository.NewAirports(db),
 		AirportStats: service.NewAirportStats(trackPoints),
 		Upstream:     up,

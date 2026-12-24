@@ -24,7 +24,7 @@ type pointsAround interface {
 	Around(area orb.Bound, maxFlightLevel float32, from, to time.Time) ([]model.TrackPoint, error)
 }
 
-// AirportTraffic counts what happened at an airport in the last 24 hours, as far as it was received.
+// AirportTraffic counts what happened at an airport in 24 hours, as far as it was received.
 type AirportTraffic struct {
 	Hours     []HourTraffic   `json:"hours"`   // oldest first
 	Runways   []RunwayTraffic `json:"runways"` // most used first
@@ -70,7 +70,7 @@ func NewAirportStats(points pointsAround) *AirportStats {
 	return &AirportStats{points: points, now: time.Now}
 }
 
-// Get returns the statistics of an airport, or a NotFoundError when its runways are unknown.
+// Get returns the statistics of the last 24 hours, or a NotFoundError when its runways are unknown.
 func (s *AirportStats) Get(icao string) (*AirportTraffic, error) {
 	icao = strings.ToUpper(icao)
 	now := s.now()
@@ -79,25 +79,41 @@ func (s *AirportStats) Get(icao string) (*AirportTraffic, error) {
 		return cached.(cachedTraffic).traffic, nil
 	}
 
-	area, maxFlightLevel, ok := movement.Area(icao)
-	if !ok {
-		return nil, &model.NotFoundError{Message: "No runways known for " + icao}
-	}
-
-	from := now.Truncate(time.Hour).Add(-(statsHours - 1) * time.Hour)
-	points, err := s.points.Around(area, maxFlightLevel, from, now)
+	traffic, err := s.Day(icao, now.Truncate(time.Hour).Add(-(statsHours-1)*time.Hour))
 	if err != nil {
 		return nil, err
 	}
-
-	traffic := countTraffic(icao, points, from, now)
 	s.cache.Store(icao, cachedTraffic{traffic, now})
 
 	return traffic, nil
 }
 
+// Day returns the statistics of the 24 hours from a time, not kept.
+func (s *AirportStats) Day(icao string, from time.Time) (*AirportTraffic, error) {
+	icao = strings.ToUpper(icao)
+
+	area, maxFlightLevel, ok := movement.Area(icao)
+	if !ok {
+		return nil, &model.NotFoundError{Message: "No runways known for " + icao}
+	}
+
+	now := s.now()
+	// The end itself belongs to the next day
+	to := from.Add(statsHours*time.Hour - time.Millisecond)
+	if to.After(now) {
+		to = now
+	}
+
+	points, err := s.points.Around(area, maxFlightLevel, from, to)
+	if err != nil {
+		return nil, err
+	}
+
+	return countTraffic(icao, points, from, to, now), nil
+}
+
 // countTraffic makes the statistics from the points around an airport, by aircraft and then by time.
-func countTraffic(icao string, points []model.TrackPoint, from, now time.Time) *AirportTraffic {
+func countTraffic(icao string, points []model.TrackPoint, from, to, now time.Time) *AirportTraffic {
 	traffic := &AirportTraffic{Hours: make([]HourTraffic, statsHours), Runways: []RunwayTraffic{}, GoArounds: []GoAround{}}
 	for i := range traffic.Hours {
 		traffic.Hours[i].From = from.Add(time.Duration(i) * time.Hour).UnixMilli()
@@ -112,7 +128,7 @@ func countTraffic(icao string, points []model.TrackPoint, from, now time.Time) *
 		}
 		own := points[start:end]
 
-		for _, found := range movement.Find(own, now) {
+		for _, found := range movement.Find(own, to) {
 			if found.Airport != icao {
 				continue
 			}
@@ -137,7 +153,7 @@ func countTraffic(icao string, points []model.TrackPoint, from, now time.Time) *
 				runway.Departures++
 			}
 
-			if duration, ok := found.TaxiTime(own, from, now); ok {
+			if duration, ok := found.TaxiTime(own, from, to); ok {
 				taxi[found.Kind] = append(taxi[found.Kind], duration)
 			}
 		}
